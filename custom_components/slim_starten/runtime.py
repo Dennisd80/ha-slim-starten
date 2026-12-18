@@ -32,6 +32,7 @@ from .const import (
     CONF_ARMED_STATES,
     CONF_DEFAULT_KWH,
     CONF_DEFAULT_MINUTES,
+    CONF_ENERGY_ENTITY,
     CONF_FINISH_BEFORE,
     CONF_FUSE_AMPS,
     CONF_MARGIN_PCT,
@@ -98,6 +99,8 @@ from .sources import house_profile, merge_quarters, parse_price_quarters, parse_
 
 _LOGGER = logging.getLogger(__name__)
 
+# Geen echte statuswissel: verbinding weg of onbekend.
+IGNORED_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, "not_connected")
 PHASE_KEYS = {"1": CONF_PHASE_1, "2": CONF_PHASE_2, "3": CONF_PHASE_3}
 HOUSE_PROFILE_ENTITY = "sensor.omnibattery_expected_home_consumption_profile"
 
@@ -332,6 +335,19 @@ class SlimStartenRuntime:
                 others += self._appliance_kw(other) or 0.0
         return max(phase_kw - baseline - others, 0.0)
 
+    def _energy_kwh(self, app: ApplianceRuntime) -> float | None:
+        """Stand van de energieteller van het apparaat (kWh), bijv. Miele."""
+        entity = app.config.get(CONF_ENERGY_ENTITY)
+        if not entity or not (state := self.hass.states.get(entity)):
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        if (state.attributes.get("unit_of_measurement") or "").lower() == "wh":
+            value /= 1000
+        return value
+
     @callback
     def _handle_tick(self, _now: datetime) -> None:
         now_ts = time_module.time()
@@ -342,10 +358,19 @@ class SlimStartenRuntime:
             while buffer and buffer[0][0] < now_ts - BASELINE_WINDOW_SECONDS:
                 buffer.popleft()
         for app in self.appliances.values():
-            if app.active is not None:
-                value = self._appliance_kw(app)
-                if value is not None:
-                    app.active.add(now_ts, value)
+            if app.active is None:
+                continue
+            if app.config.get(CONF_ENERGY_ENTITY):
+                total = self._energy_kwh(app)
+                last = app.active_meta.get("energy_kwh")
+                if total is not None:
+                    if last is not None and total >= last:
+                        app.active.add_energy(now_ts, total - last)
+                    app.active_meta["energy_kwh"] = total
+                continue
+            value = self._appliance_kw(app)
+            if value is not None:
+                app.active.add(now_ts, value)
         self.refresh_quarters()
         self._notify()
 
@@ -378,7 +403,7 @@ class SlimStartenRuntime:
     def _handle_state_event(self, event: Event[EventStateChangedData]) -> None:
         entity_id = event.data["entity_id"]
         new_state = event.data["new_state"]
-        if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        if new_state is None or new_state.state in IGNORED_STATES:
             return
         for app in self.appliances.values():
             running_states = split_states(app.config.get(CONF_RUNNING_STATES))
@@ -404,7 +429,7 @@ class SlimStartenRuntime:
         entity = app.config.get(CONF_PROGRAM_ENTITY)
         if not entity or not (state := self.hass.states.get(entity)):
             return None
-        if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        if state.state in (*IGNORED_STATES, ""):
             return None
         return state.state
 
@@ -445,6 +470,10 @@ class SlimStartenRuntime:
         app.state = STATE_ARMED
         app.armed_at = now
         app.program = self._current_program(app)
+        self._make_decision(app, now, "klaargezet")
+
+    def _make_decision(self, app: ApplianceRuntime, now: datetime, moment: str) -> None:
+        """Leg vast wat de planner op dit moment zou kiezen."""
         plan = self.plan_for(app, now)
         app.decision = {
             "klaargezet": now.isoformat(),
@@ -459,13 +488,15 @@ class SlimStartenRuntime:
             "werkelijke_start": None,
             "werkelijke_kosten": None,
             "verschil": None,
+            "moment": moment,
         }
         decisions = self._app_data(app)["decisions"]
         decisions.append(app.decision)
         del decisions[:-MAX_DECISIONS]
         _LOGGER.info(
-            "%s klaargezet: zou starten om %s (%.2f euro, nu %.2f euro, %s)",
+            "%s %s: zou starten om %s (%.2f euro, nu %.2f euro, %s)",
             app.name,
+            moment,
             app.decision["beste_start"],
             app.decision["beste_kosten"] or 0,
             app.decision["nu_kosten"] or 0,
@@ -479,7 +510,11 @@ class SlimStartenRuntime:
         if app.program is None:
             app.program = self._current_program(app)
         baseline = 0.0
-        if not app.config.get(CONF_POWER_ENTITY) and app.phase != PHASE_NONE:
+        if (
+            not app.config.get(CONF_POWER_ENTITY)
+            and not app.config.get(CONF_ENERGY_ENTITY)
+            and app.phase != PHASE_NONE
+        ):
             values = [
                 v
                 for ts, v in self._phase_buffers.get(app.phase, [])
@@ -487,14 +522,20 @@ class SlimStartenRuntime:
             ]
             baseline = percentile(values, 0.2) or 0.0
         app.active = RunAccumulator(now_ts)
+        measured = bool(
+            app.config.get(CONF_ENERGY_ENTITY) or app.config.get(CONF_POWER_ENTITY)
+        )
         app.active_meta = {
             "start": now.isoformat(),
             "program": app.program,
             "baseline_kw": baseline,
-            "source": SOURCE_MEASURED
-            if app.config.get(CONF_POWER_ENTITY)
-            else SOURCE_PHASE,
+            "energy_kwh": self._energy_kwh(app),
+            "source": SOURCE_MEASURED if measured else SOURCE_PHASE,
         }
+        if app.decision is None or app.decision.get("werkelijke_start") is not None:
+            # Geen klaarzetting gezien (bijvoorbeeld direct gestart op de
+            # machine): beoordeel de start alsof hij nu klaargezet werd.
+            self._make_decision(app, now, "gestart")
         app.state = STATE_RUNNING
         if app.decision is not None and app.decision.get("werkelijke_start") is None:
             self._refresh_profile(app)
@@ -567,7 +608,8 @@ class SlimStartenRuntime:
         app.backfill_status = "bezig"
         self._notify()
         status_entity = app.config.get(CONF_STATUS_ENTITY)
-        power_entity = app.config.get(CONF_POWER_ENTITY)
+        energy_entity = app.config.get(CONF_ENERGY_ENTITY)
+        power_entity = energy_entity or app.config.get(CONF_POWER_ENTITY)
         if not power_entity and app.phase != PHASE_NONE:
             power_entity = self.config.get(PHASE_KEYS[app.phase])
         if not status_entity or not power_entity:
@@ -604,7 +646,7 @@ class SlimStartenRuntime:
                 {power_entity},
                 "5minute",
                 None,
-                {"mean"},
+                {"change"} if energy_entity else {"mean"},
             )
         except Exception:  # noqa: BLE001 - backfill mag de integratie nooit breken
             _LOGGER.exception("Inlezen van de historie voor %s is mislukt", app.name)
@@ -615,7 +657,7 @@ class SlimStartenRuntime:
         periods = []
         run_start = None
         for state in changes.get(status_entity, []):
-            if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if state.state in IGNORED_STATES:
                 continue
             if state.state in running_states and run_start is None:
                 run_start = state.last_changed
@@ -626,17 +668,25 @@ class SlimStartenRuntime:
         unit = None
         if power_state := self.hass.states.get(power_entity):
             unit = power_state.attributes.get("unit_of_measurement")
-        rows = [
-            (float(row["start"]), power_kw(row.get("mean"), unit))
-            for row in stats.get(power_entity, [])
-            if row.get("mean") is not None
-        ]
+        if energy_entity:
+            # Teller: kWh per 5 minuten, omgerekend naar gemiddeld vermogen.
+            rows = [
+                (float(row["start"]), max(float(row["change"]), 0.0) * 12)
+                for row in stats.get(power_entity, [])
+                if row.get("change") is not None
+            ]
+        else:
+            rows = [
+                (float(row["start"]), power_kw(row.get("mean"), unit))
+                for row in stats.get(power_entity, [])
+                if row.get("mean") is not None
+            ]
         programs = [
             (s.last_changed, s.state)
             for s in program_changes.get(app.config.get(CONF_PROGRAM_ENTITY, ""), [])
-            if s.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN, "")
+            if s.state not in (*IGNORED_STATES, "")
         ]
-        derived = not app.config.get(CONF_POWER_ENTITY)
+        derived = not (energy_entity or app.config.get(CONF_POWER_ENTITY))
         added = 0
         for begin, finish in periods:
             run = runs_from_rows(rows, begin, finish, derived)

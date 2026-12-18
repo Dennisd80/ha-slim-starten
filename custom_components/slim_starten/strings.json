@@ -82,18 +82,20 @@
             "quiet_start": "Quiet hours from",
             "quiet_end": "Quiet hours until",
             "default_kwh": "Default consumption",
-            "default_minutes": "Default duration"
+            "default_minutes": "Default duration",
+            "energy_entity": "Energy counter (kWh)"
           },
           "data_description": {
             "status_entity": "For example sensor.dishwasher_status.",
             "running_states": "Comma separated, for example run.",
             "armed_entity": "Empty: same as the status sensor.",
-            "armed_states": "Comma separated, for example delayedstart. This moment counts as armed.",
+            "armed_states": "Comma separated, for example delayedstart. Empty: no arming; the start on the machine itself is assessed.",
             "power_entity": "Empty: power is derived from the phase.",
             "phase": "Which phase the appliance is on; needed without a power sensor.",
             "finish_before": "Optional: done by this time.",
             "quiet_start": "Optional: the appliance may not run in these hours.",
-            "default_kwh": "Used until a profile has been learned."
+            "default_kwh": "Used until a profile has been learned.",
+            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor."
           }
         },
         "reconfigure": {
@@ -112,18 +114,20 @@
             "quiet_start": "Quiet hours from",
             "quiet_end": "Quiet hours until",
             "default_kwh": "Default consumption",
-            "default_minutes": "Default duration"
+            "default_minutes": "Default duration",
+            "energy_entity": "Energy counter (kWh)"
           },
           "data_description": {
             "status_entity": "For example sensor.dishwasher_status.",
             "running_states": "Comma separated, for example run.",
             "armed_entity": "Empty: same as the status sensor.",
-            "armed_states": "Comma separated, for example delayedstart. This moment counts as armed.",
+            "armed_states": "Comma separated, for example delayedstart. Empty: no arming; the start on the machine itself is assessed.",
             "power_entity": "Empty: power is derived from the phase.",
             "phase": "Which phase the appliance is on; needed without a power sensor.",
             "finish_before": "Optional: done by this time.",
             "quiet_start": "Optional: the appliance may not run in these hours.",
-            "default_kwh": "Used until a profile has been learned."
+            "default_kwh": "Used until a profile has been learned.",
+            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor."
           }
         }
       },

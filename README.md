@@ -6,8 +6,8 @@ Home Assistant-integratie die grote verbruikers (vaatwasser, wasmachine, droger)
 
 ## Wat versie 0.1 doet
 
-- **Runs vastleggen** per apparaat: start, einde, programma en kWh per kwartier. Met een eigen vermogenssensor, of afgeleid uit de fase van de P1-meter (het verbruik op die fase min de basis van vlak voor de start).
-- **Historie inlezen**: bij de eerste start de runs van de afgelopen 30 dagen uit de recorder, zodat er meteen een profiel is.
+- **Runs vastleggen** per apparaat: start, einde, programma en kWh per kwartier. Uit de energieteller van het apparaat zelf (bijvoorbeeld Miele), een vermogenssensor, of afgeleid uit de fase van de P1-meter (het verbruik op die fase min de basis van vlak voor de start).
+- **Historie inlezen**: bij de eerste start de runs uit de recorder (tot 30 dagen, zolang de recorder die 5-minutenstatistieken bewaart), zodat er meteen een profiel is.
 - **Profiel per programma**: mediaan per kwartier over de laatste runs.
 - **Effectieve prijs per kwartier**, uit de Tibber-kwartierprijzen (`outlook_quarters`) en het plan van OmniBattery (`sensor.omnibattery_daily_operation_timeline`):
   - zon-overschot met volle accu: wat terugleveren oplevert (tot het einde van de saldering de netprijs, daarna de kale energieprijs);
@@ -49,15 +49,20 @@ De entity-id's volgen de taal van Home Assistant bij het aanmaken.
 
 Daarna per apparaat **Apparaat toevoegen**:
 
-| Veld | Vaatwasser | Wasmachine |
+| Veld | Vaatwasser (Home Connect) | Wasmachine (Miele) |
 | --- | --- | --- |
-| Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine_programmafase` |
-| Status tijdens draaien | `run` | (de status tijdens het wassen) |
-| Status klaargezet | `delayedstart` | (de status na klaarzetten) |
+| Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine` |
+| Status tijdens draaien | `run` | `in_use, pause, rinse_hold` |
+| Status klaargezet | `delayedstart` | leeg |
 | Programma | `select.vaatwasser_actieve_programma` | `sensor.wasmachine_programma` |
-| Vermogenssensor | leeg | `sensor.wasmachine_power_2` |
+| Energieteller | leeg | `sensor.wasmachine_energieverbruik` |
+| Vermogenssensor | leeg | leeg |
 | Fase | L1 | L1 |
 | Stille uren | — | 23:00–07:00 |
+
+- **Zonder klaarzetten** (Status klaargezet leeg) beoordeelt de planner de start op de machine zelf: wat had hij gekozen als het apparaat op dat moment klaargezet was?
+- **Miele**: de status `programmed` komt ook voor zonder dat er een was in zit (de machine meldt zich meerdere keren per dag even aan), dus die is niet geschikt als klaargezet-moment. `not_connected` midden in een run wordt genegeerd.
+- **Energieteller**: de kWh-teller van het apparaat zelf (Miele) gaat voor op een vermogenssensor of de fase.
 
 ## Verwijderen
 

@@ -24,6 +24,17 @@ class Profile:
     runs: int
     source: str
 
+    def add_energy(self, ts: float, kwh: float) -> None:
+        """Voeg energie uit een teller toe aan het kwartier van ``ts``."""
+        if kwh <= 0:
+            self._last_ts = max(self._last_ts, ts)
+            return
+        index = max(int((ts - self.start_ts) // 900), 0)
+        while len(self.quarters) <= index:
+            self.quarters.append(0.0)
+        self.quarters[index] += kwh
+        self._last_ts = max(self._last_ts, ts)
+
     @property
     def kwh(self) -> float:
         return sum(self.quarters)
@@ -103,6 +114,17 @@ class RunAccumulator:
             self.quarters[index] += power_kw * (step_end - moment) / 3600
             moment = step_end
         self._last_ts = ts
+
+    def add_energy(self, ts: float, kwh: float) -> None:
+        """Voeg energie uit een teller toe aan het kwartier van ``ts``."""
+        if kwh <= 0:
+            self._last_ts = max(self._last_ts, ts)
+            return
+        index = max(int((ts - self.start_ts) // 900), 0)
+        while len(self.quarters) <= index:
+            self.quarters.append(0.0)
+        self.quarters[index] += kwh
+        self._last_ts = max(self._last_ts, ts)
 
     @property
     def kwh(self) -> float:

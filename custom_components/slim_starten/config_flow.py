@@ -21,6 +21,7 @@ from .const import (
     CONF_ARMED_STATES,
     CONF_DEFAULT_KWH,
     CONF_DEFAULT_MINUTES,
+    CONF_ENERGY_ENTITY,
     CONF_FINISH_BEFORE,
     CONF_FUSE_AMPS,
     CONF_MARGIN_PCT,
@@ -153,8 +154,9 @@ def _appliance_schema() -> vol.Schema:
                 CONF_RUNNING_STATES, default=DEFAULT_RUNNING_STATES
             ): selector.TextSelector(),
             vol.Optional(CONF_ARMED_ENTITY): ANY_ENTITY,
-            vol.Required(CONF_ARMED_STATES): selector.TextSelector(),
+            vol.Optional(CONF_ARMED_STATES): selector.TextSelector(),
             vol.Optional(CONF_PROGRAM_ENTITY): ANY_ENTITY,
+            vol.Optional(CONF_ENERGY_ENTITY): SENSOR,
             vol.Optional(CONF_POWER_ENTITY): SENSOR,
             vol.Required(CONF_PHASE, default="none"): selector.SelectSelector(
                 selector.SelectSelectorConfig(

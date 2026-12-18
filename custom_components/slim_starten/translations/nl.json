@@ -82,18 +82,20 @@
             "quiet_start": "Stille uren vanaf",
             "quiet_end": "Stille uren tot",
             "default_kwh": "Standaardverbruik",
-            "default_minutes": "Standaardlooptijd"
+            "default_minutes": "Standaardlooptijd",
+            "energy_entity": "Energieteller (kWh)"
           },
           "data_description": {
             "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
             "running_states": "Komma-gescheiden, bijvoorbeeld run.",
             "armed_entity": "Leeg: dezelfde als de statussensor.",
-            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Dit moment telt als klaargezet.",
+            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Leeg: er is geen klaarzetten; de start op de machine zelf wordt beoordeeld.",
             "power_entity": "Leeg: het vermogen wordt afgeleid uit de fase.",
             "phase": "Op welke fase het apparaat zit; nodig als er geen vermogenssensor is.",
             "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
             "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
-            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is."
+            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is.",
+            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor."
           }
         },
         "reconfigure": {
@@ -112,18 +114,20 @@
             "quiet_start": "Stille uren vanaf",
             "quiet_end": "Stille uren tot",
             "default_kwh": "Standaardverbruik",
-            "default_minutes": "Standaardlooptijd"
+            "default_minutes": "Standaardlooptijd",
+            "energy_entity": "Energieteller (kWh)"
           },
           "data_description": {
             "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
             "running_states": "Komma-gescheiden, bijvoorbeeld run.",
             "armed_entity": "Leeg: dezelfde als de statussensor.",
-            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Dit moment telt als klaargezet.",
+            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Leeg: er is geen klaarzetten; de start op de machine zelf wordt beoordeeld.",
             "power_entity": "Leeg: het vermogen wordt afgeleid uit de fase.",
             "phase": "Op welke fase het apparaat zit; nodig als er geen vermogenssensor is.",
             "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
             "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
-            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is."
+            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is.",
+            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor."
           }
         }
       },

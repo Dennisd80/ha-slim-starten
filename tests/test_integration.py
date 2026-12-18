@@ -138,3 +138,60 @@ async def test_add_appliance_subentry(hass: HomeAssistant) -> None:
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert hass.states.get("sensor.wasmachine_slim_starten_status") is not None
+
+
+async def test_start_without_arming_uses_energy_counter(hass: HomeAssistant) -> None:
+    """Miele: direct gestart op de machine, energie uit de eigen teller."""
+    _price_state(hass)
+    hass.states.async_set("sensor.wasmachine", "off")
+    hass.states.async_set(
+        "sensor.wasmachine_energieverbruik", "0.0", {"unit_of_measurement": "kWh"}
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"price_entity": PRICE, "price_attribute": "outlook_quarters"},
+        subentries_data=[
+            ConfigSubentryData(
+                subentry_type=SUBENTRY_APPLIANCE,
+                title="Wasmachine",
+                unique_id=None,
+                data={
+                    "name": "Wasmachine",
+                    "status_entity": "sensor.wasmachine",
+                    "running_states": "in_use, pause",
+                    "energy_entity": "sensor.wasmachine_energieverbruik",
+                    "phase": "1",
+                    "max_delay_hours": 24,
+                    "default_kwh": 1.0,
+                    "default_minutes": 120,
+                },
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    app = next(iter(entry.runtime_data.appliances.values()))
+
+    # "programmed" komt bij Miele vaak voor zonder was: geen klaarzetting.
+    hass.states.async_set("sensor.wasmachine", "programmed")
+    await hass.async_block_till_done()
+    assert app.state == "inactief"
+
+    hass.states.async_set("sensor.wasmachine", "in_use")
+    await hass.async_block_till_done()
+    assert app.state == "bezig"
+    assert app.decision["moment"] == "gestart"
+    assert app.decision["werkelijke_start"] is not None
+
+    # Verbinding kort weg midden in de run: run loopt door.
+    hass.states.async_set("sensor.wasmachine", "not_connected")
+    await hass.async_block_till_done()
+    assert app.state == "bezig"
+
+    hass.states.async_set(
+        "sensor.wasmachine_energieverbruik", "0.4", {"unit_of_measurement": "kWh"}
+    )
+    entry.runtime_data._handle_tick(dt_util.now())
+    assert round(app.active.kwh, 2) == 0.4
+    assert await hass.config_entries.async_unload(entry.entry_id)
