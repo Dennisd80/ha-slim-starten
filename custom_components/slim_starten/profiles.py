@@ -12,6 +12,9 @@ from dataclasses import dataclass
 
 MAX_RUNS_PER_PROGRAM = 10
 MIN_RUNS_FOR_PROFILE = 2
+# Meer dan 3 kWh in een kwartier (12 kW) kan een huishoudapparaat niet:
+# zo'n run komt uit een sprong in een teller en telt niet mee.
+MAX_QUARTER_KWH = 3.0
 SOURCE_MEASURED = "gemeten"
 SOURCE_PHASE = "fase"
 SOURCE_DEFAULT = "standaard"
@@ -56,6 +59,12 @@ def percentile(values: list[float], fraction: float) -> float | None:
     return ordered[min(len(ordered) - 1, max(0, int(len(ordered) * fraction)))]
 
 
+def plausible(run: dict) -> bool:
+    """Een run met kwartieren binnen wat een apparaat kan verbruiken."""
+    quarters = run.get("quarters") or []
+    return bool(quarters) and max(quarters) <= MAX_QUARTER_KWH
+
+
 def default_profile(kwh: float, minutes: int) -> list[float]:
     """Vlak profiel als er nog niets geleerd is."""
     count = max(1, round(minutes / 15))
@@ -71,7 +80,7 @@ def build_profile(
     alle runs van het apparaat mee. Zijn er helemaal te weinig, dan volgt een
     vlak standaardprofiel.
     """
-    usable = [r for r in runs if r.get("quarters")]
+    usable = [r for r in runs if plausible(r)]
     same = [r for r in usable if program and r.get("program") == program]
     chosen = same if len(same) >= MIN_RUNS_FOR_PROFILE else usable
     chosen = chosen[-MAX_RUNS_PER_PROGRAM:]

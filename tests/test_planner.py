@@ -209,3 +209,14 @@ def test_export_price_after_net_metering():
         net_metering_until=date(2027, 1, 1),
     )
     assert merged[0].export_price == 0.10
+
+
+def test_implausible_run_is_ignored():
+    runs = [
+        {"program": "eco", "quarters": [0.2, 0.3]},
+        {"program": "eco", "quarters": [112.0, 0.3]},
+        {"program": "eco", "quarters": [0.2, 0.3]},
+    ]
+    profile = build_profile(runs, "eco", 1.0, 60)
+    assert profile.runs == 2
+    assert profile.quarters == [0.2, 0.3]

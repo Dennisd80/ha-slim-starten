@@ -94,6 +94,7 @@ from .profiles import (
     RunAccumulator,
     build_profile,
     percentile,
+    plausible,
 )
 from .sources import house_profile, merge_quarters, parse_price_quarters, parse_timeline
 
@@ -181,6 +182,8 @@ class SlimStartenRuntime:
         if isinstance(stored, dict):
             self.data = stored
         self.data.setdefault("appliances", {})
+        for stored_app in self.data["appliances"].values():
+            stored_app["runs"] = [r for r in stored_app.get("runs", []) if plausible(r)]
         for subentry in self.entry.subentries.values():
             if subentry.subentry_type == SUBENTRY_APPLIANCE:
                 self._add_appliance(subentry)
@@ -587,6 +590,13 @@ class SlimStartenRuntime:
         )
 
     def _store_run(self, app: ApplianceRuntime, run: dict[str, Any]) -> None:
+        if not plausible(run):
+            _LOGGER.info(
+                "%s: run van %s overgeslagen (onmogelijk verbruik)",
+                app.name,
+                run.get("start"),
+            )
+            return
         runs = self._app_data(app)["runs"]
         if any(existing.get("start") == run.get("start") for existing in runs):
             return
