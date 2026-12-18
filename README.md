@@ -1,0 +1,70 @@
+# Slim starten
+
+Home Assistant-integratie die grote verbruikers (vaatwasser, wasmachine, droger) laat draaien op het moment met de laagste **effectieve** kosten: eerst eigen zon, dan een afweging met de thuisaccu, dan goedkope netstroom.
+
+> **Versie 0.1 is een simulatie.** De integratie leest alleen. Ze roept geen enkele service aan, schakelt niets, verandert niets aan apparaten, OmniBattery of bestaande automatiseringen en stuurt geen meldingen. Een test (`tests/test_safety.py`) bewaakt dat. Je kunt haar dus naast je huidige opzet laten meedraaien en zien wat ze zou hebben gedaan.
+
+## Wat versie 0.1 doet
+
+- **Runs vastleggen** per apparaat: start, einde, programma en kWh per kwartier. Met een eigen vermogenssensor, of afgeleid uit de fase van de P1-meter (het verbruik op die fase min de basis van vlak voor de start).
+- **Historie inlezen**: bij de eerste start de runs van de afgelopen 30 dagen uit de recorder, zodat er meteen een profiel is.
+- **Profiel per programma**: mediaan per kwartier over de laatste runs.
+- **Effectieve prijs per kwartier**, uit de Tibber-kwartierprijzen (`outlook_quarters`) en het plan van OmniBattery (`sensor.omnibattery_daily_operation_timeline`):
+  - zon-overschot met volle accu: wat terugleveren oplevert (tot het einde van de saldering de netprijs, daarna de kale energieprijs);
+  - zon die anders de accu in gaat: rendement × waarde van een kWh in de accu;
+  - accu: waarde van een kWh in de accu, alleen als die lager is dan de netprijs;
+  - net: de Tibber-prijs.
+- **Simulatie**: zodra een apparaat klaargezet wordt (bijvoorbeeld de vaatwasser naar `delayedstart`), rekent de planner uit wanneer hij had willen starten en wat dat kost. Als de run echt begint, legt hij vast wat de werkelijke start kostte en wat het verschil is.
+
+## Sensoren
+
+| Sensor | Inhoud |
+| --- | --- |
+| `sensor.slim_starten_effectieve_prijs` | Effectieve prijs nu; per kwartier in het attribuut `kwartieren` |
+| `sensor.<apparaat>_slim_starten_status` | inactief, klaargezet of bezig |
+| `sensor.<apparaat>_slim_starten_geplande_start_simulatie` | Wanneer de planner had willen starten |
+| `sensor.<apparaat>_slim_starten_verwachte_kosten` | Kosten bij die start; `nu_starten` en de opties in attributen |
+| `sensor.<apparaat>_slim_starten_profiel` | kWh van het profiel, met looptijd, piek en de laatste runs |
+| `sensor.<apparaat>_slim_starten_gesimuleerde_besparing` | Opgeteld verschil tussen de werkelijke start en het plan |
+
+De entity-id's volgen de taal van Home Assistant bij het aanmaken.
+
+## Installatie
+
+1. HACS → ⋮ → **Aangepaste repositories** → `https://github.com/Dennisd80/ha-slim-starten`, type **Integratie**.
+2. Installeer **Slim starten** en herstart Home Assistant.
+3. **Instellingen → Apparaten en diensten → Integratie toevoegen → Slim starten**.
+
+### Instellingen (voorbeeld)
+
+| Veld | Waarde |
+| --- | --- |
+| Prijssensor | `sensor.<adres>_huidige_elektriciteitsprijs` (Tibber) |
+| Attribuut | `outlook_quarters` |
+| OmniBattery-tijdlijn | `sensor.omnibattery_daily_operation_timeline` |
+| Fase L1 / L2 / L3 | `sensor.power_consumed_phase_1` / `_2` / `_3` |
+| Hoofdzekering | 25 A, marge 10 % |
+| Rendement accu | 0,82 (of de eigen meting) |
+| Saldering tot | 2027-01-01 |
+
+Daarna per apparaat **Apparaat toevoegen**:
+
+| Veld | Vaatwasser | Wasmachine |
+| --- | --- | --- |
+| Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine_programmafase` |
+| Status tijdens draaien | `run` | (de status tijdens het wassen) |
+| Status klaargezet | `delayedstart` | (de status na klaarzetten) |
+| Programma | `select.vaatwasser_actieve_programma` | `sensor.wasmachine_programma` |
+| Vermogenssensor | leeg | `sensor.wasmachine_power_2` |
+| Fase | L1 | L1 |
+| Stille uren | — | 23:00–07:00 |
+
+## Verwijderen
+
+**Instellingen → Apparaten en diensten → Slim starten → Verwijderen**, en daarna in HACS. Er blijft alleen het opslagbestand `.storage/slim_starten.data` achter; dat mag weg.
+
+## Plannen
+
+- 0.2: grens per fase meenemen bij het kiezen van een start; meldingen met keuzes (alleen na een schakelaar).
+- 0.3: echt starten via Home Connect en uitsluiting in OmniBattery per kwartier.
+- Later: geleerde deadlines, weekritme, vooruitblik op morgen.

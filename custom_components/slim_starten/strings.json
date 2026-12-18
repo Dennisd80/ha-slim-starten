@@ -1,0 +1,172 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Slim starten",
+        "description": "Version 0.1 is a simulation: nothing is switched and no notifications are sent.",
+        "data": {
+          "price_entity": "Price sensor (Tibber)",
+          "price_attribute": "Attribute with quarter-hour prices",
+          "timeline_entity": "OmniBattery timeline (plan per quarter)",
+          "phase_power_1": "Phase L1 consumption (P1)",
+          "phase_power_2": "Phase L2 consumption (P1)",
+          "phase_power_3": "Phase L3 consumption (P1)",
+          "fuse_amps": "Main fuse per phase",
+          "margin_pct": "Safety margin",
+          "rte": "Battery round-trip efficiency",
+          "reserve_soc": "Battery reserve",
+          "net_metering_until": "Net metering until"
+        },
+        "data_description": {
+          "price_attribute": "For Tibber: outlook_quarters.",
+          "timeline_entity": "Usually sensor.omnibattery_daily_operation_timeline. Empty: prices only.",
+          "rte": "Share of stored energy that comes back, e.g. 0.82.",
+          "reserve_soc": "Below this charge the planner does not count on the battery.",
+          "net_metering_until": "Until this date exporting is worth as much as importing."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Already configured.",
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Slim starten",
+        "description": "Version 0.1 is a simulation: nothing is switched and no notifications are sent.",
+        "data": {
+          "price_entity": "Price sensor (Tibber)",
+          "price_attribute": "Attribute with quarter-hour prices",
+          "timeline_entity": "OmniBattery timeline (plan per quarter)",
+          "phase_power_1": "Phase L1 consumption (P1)",
+          "phase_power_2": "Phase L2 consumption (P1)",
+          "phase_power_3": "Phase L3 consumption (P1)",
+          "fuse_amps": "Main fuse per phase",
+          "margin_pct": "Safety margin",
+          "rte": "Battery round-trip efficiency",
+          "reserve_soc": "Battery reserve",
+          "net_metering_until": "Net metering until"
+        },
+        "data_description": {
+          "price_attribute": "For Tibber: outlook_quarters.",
+          "timeline_entity": "Usually sensor.omnibattery_daily_operation_timeline. Empty: prices only.",
+          "rte": "Share of stored energy that comes back, e.g. 0.82.",
+          "reserve_soc": "Below this charge the planner does not count on the battery.",
+          "net_metering_until": "Until this date exporting is worth as much as importing."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "appliance": {
+      "initiate_flow": {
+        "user": "Add appliance"
+      },
+      "entry_type": "Appliance",
+      "step": {
+        "user": {
+          "title": "Appliance",
+          "data": {
+            "name": "Name",
+            "status_entity": "Status sensor",
+            "running_states": "Status while running",
+            "armed_entity": "Armed entity",
+            "armed_states": "Armed status",
+            "program_entity": "Program",
+            "power_entity": "Power sensor",
+            "phase": "Phase",
+            "max_delay_hours": "Maximum delay",
+            "finish_before": "Finish before",
+            "quiet_start": "Quiet hours from",
+            "quiet_end": "Quiet hours until",
+            "default_kwh": "Default consumption",
+            "default_minutes": "Default duration"
+          },
+          "data_description": {
+            "status_entity": "For example sensor.dishwasher_status.",
+            "running_states": "Comma separated, for example run.",
+            "armed_entity": "Empty: same as the status sensor.",
+            "armed_states": "Comma separated, for example delayedstart. This moment counts as armed.",
+            "power_entity": "Empty: power is derived from the phase.",
+            "phase": "Which phase the appliance is on; needed without a power sensor.",
+            "finish_before": "Optional: done by this time.",
+            "quiet_start": "Optional: the appliance may not run in these hours.",
+            "default_kwh": "Used until a profile has been learned."
+          }
+        },
+        "reconfigure": {
+          "title": "Appliance",
+          "data": {
+            "name": "Name",
+            "status_entity": "Status sensor",
+            "running_states": "Status while running",
+            "armed_entity": "Armed entity",
+            "armed_states": "Armed status",
+            "program_entity": "Program",
+            "power_entity": "Power sensor",
+            "phase": "Phase",
+            "max_delay_hours": "Maximum delay",
+            "finish_before": "Finish before",
+            "quiet_start": "Quiet hours from",
+            "quiet_end": "Quiet hours until",
+            "default_kwh": "Default consumption",
+            "default_minutes": "Default duration"
+          },
+          "data_description": {
+            "status_entity": "For example sensor.dishwasher_status.",
+            "running_states": "Comma separated, for example run.",
+            "armed_entity": "Empty: same as the status sensor.",
+            "armed_states": "Comma separated, for example delayedstart. This moment counts as armed.",
+            "power_entity": "Empty: power is derived from the phase.",
+            "phase": "Which phase the appliance is on; needed without a power sensor.",
+            "finish_before": "Optional: done by this time.",
+            "quiet_start": "Optional: the appliance may not run in these hours.",
+            "default_kwh": "Used until a profile has been learned."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Appliance updated."
+      }
+    }
+  },
+  "selector": {
+    "phase": {
+      "options": {
+        "none": "None / own meter",
+        "1": "L1",
+        "2": "L2",
+        "3": "L3"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "effective_price": {
+        "name": "Effective price"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "inactief": "Idle",
+          "klaargezet": "Armed",
+          "bezig": "Running"
+        }
+      },
+      "planned_start": {
+        "name": "Planned start (simulation)"
+      },
+      "expected_cost": {
+        "name": "Expected cost"
+      },
+      "profile": {
+        "name": "Profile"
+      },
+      "simulated_saving": {
+        "name": "Simulated saving"
+      }
+    }
+  }
+}

@@ -1,0 +1,706 @@
+"""Runtime van Slim Starten: runs vastleggen, profielen leren en simuleren.
+
+Deze versie leest alleen. Er wordt nergens een service aangeroepen, niets
+geschakeld en geen melding verstuurd: de planner rekent uit wat hij zou doen en
+legt dat vast naast wat er werkelijk gebeurde.
+"""
+
+from __future__ import annotations
+
+import logging
+import time as time_module
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    BACKFILL_DAYS,
+    BASELINE_WINDOW_SECONDS,
+    CONF_ARMED_ENTITY,
+    CONF_ARMED_STATES,
+    CONF_DEFAULT_KWH,
+    CONF_DEFAULT_MINUTES,
+    CONF_FINISH_BEFORE,
+    CONF_FUSE_AMPS,
+    CONF_MARGIN_PCT,
+    CONF_MAX_DELAY_HOURS,
+    CONF_NAME,
+    CONF_NET_METERING_UNTIL,
+    CONF_PHASE,
+    CONF_PHASE_1,
+    CONF_PHASE_2,
+    CONF_PHASE_3,
+    CONF_POWER_ENTITY,
+    CONF_PRICE_ATTRIBUTE,
+    CONF_PRICE_ENTITY,
+    CONF_PROGRAM_ENTITY,
+    CONF_QUIET_END,
+    CONF_QUIET_START,
+    CONF_RESERVE_SOC,
+    CONF_RTE,
+    CONF_RUNNING_STATES,
+    CONF_STATUS_ENTITY,
+    CONF_TIMELINE_ENTITY,
+    DEFAULT_KWH,
+    DEFAULT_MAX_DELAY_HOURS,
+    DEFAULT_MINUTES,
+    DEFAULT_NET_METERING_UNTIL,
+    DEFAULT_PRICE_ATTRIBUTE,
+    DEFAULT_RESERVE_SOC,
+    DEFAULT_RTE,
+    HORIZON_QUARTERS,
+    MAX_DECISIONS,
+    MAX_RUNS,
+    MIN_RUN_KWH,
+    MIN_RUN_SECONDS,
+    PHASE_NONE,
+    SAMPLE_SECONDS,
+    SIGNAL_UPDATE,
+    STATE_ARMED,
+    STATE_IDLE,
+    STATE_RUNNING,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    SUBENTRY_APPLIANCE,
+)
+from .planner import (
+    CostParams,
+    Plan,
+    Quarter,
+    QuarterCost,
+    battery_value,
+    deadline_for,
+    evaluate_start,
+    plan_run,
+    quarter_costs,
+)
+from .profiles import (
+    SOURCE_MEASURED,
+    SOURCE_PHASE,
+    Profile,
+    RunAccumulator,
+    build_profile,
+    percentile,
+)
+from .sources import house_profile, merge_quarters, parse_price_quarters, parse_timeline
+
+_LOGGER = logging.getLogger(__name__)
+
+PHASE_KEYS = {"1": CONF_PHASE_1, "2": CONF_PHASE_2, "3": CONF_PHASE_3}
+HOUSE_PROFILE_ENTITY = "sensor.omnibattery_expected_home_consumption_profile"
+
+
+def split_states(value: str | None) -> set[str]:
+    return {part.strip() for part in (value or "").split(",") if part.strip()}
+
+
+def parse_time(value: Any) -> time | None:
+    if not value:
+        return None
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def power_kw(state_value: str | None, unit: str | None) -> float | None:
+    """Vermogen in kW uit een sensorwaarde in W of kW."""
+    try:
+        value = float(state_value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if (unit or "").lower() == "w":
+        return value / 1000
+    if (unit or "").lower() == "mw":
+        return value * 1000
+    return value
+
+
+@dataclass
+class ApplianceRuntime:
+    """Toestand van één apparaat."""
+
+    subentry_id: str
+    config: dict[str, Any]
+    state: str = STATE_IDLE
+    program: str | None = None
+    armed_at: datetime | None = None
+    active: RunAccumulator | None = None
+    active_meta: dict[str, Any] = field(default_factory=dict)
+    decision: dict[str, Any] | None = None
+    profile: Profile | None = None
+    backfill_status: str = "wacht"
+
+    @property
+    def name(self) -> str:
+        return self.config.get(CONF_NAME, "Apparaat")
+
+    @property
+    def phase(self) -> str:
+        return str(self.config.get(CONF_PHASE) or PHASE_NONE)
+
+
+class SlimStartenRuntime:
+    """Alles wat de integratie bijhoudt, voor alle apparaten samen."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.config: dict[str, Any] = {**entry.data, **entry.options}
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.data: dict[str, Any] = {"appliances": {}}
+        self.appliances: dict[str, ApplianceRuntime] = {}
+        self._phase_buffers: dict[str, deque[tuple[float, float]]] = {
+            key: deque() for key in PHASE_KEYS
+        }
+        self._unsubs: list = []
+        self._quarters: list[Quarter] = []
+        self._quarters_at: float = 0.0
+        self.quarter_costs: list[QuarterCost] = []
+        self.battery_value: float | None = None
+
+    # ------------------------------------------------------------------ setup
+
+    async def async_setup(self) -> None:
+        stored = await self._store.async_load()
+        if isinstance(stored, dict):
+            self.data = stored
+        self.data.setdefault("appliances", {})
+        for subentry in self.entry.subentries.values():
+            if subentry.subentry_type == SUBENTRY_APPLIANCE:
+                self._add_appliance(subentry)
+
+        tracked = {
+            entity
+            for app in self.appliances.values()
+            for entity in (
+                app.config.get(CONF_STATUS_ENTITY),
+                app.config.get(CONF_ARMED_ENTITY),
+            )
+            if entity
+        }
+        if tracked:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, sorted(tracked), self._handle_state_event
+                )
+            )
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._handle_tick, timedelta(seconds=SAMPLE_SECONDS)
+            )
+        )
+        self.refresh_quarters(force=True)
+        for app in self.appliances.values():
+            self._sync_initial_state(app)
+            if not self._app_data(app).get("backfilled"):
+                self.entry.async_create_background_task(
+                    self.hass,
+                    self._async_backfill(app),
+                    f"slim_starten backfill {app.name}",
+                )
+            else:
+                app.backfill_status = "klaar"
+
+    async def async_unload(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        await self._store.async_save(self.data)
+
+    def _add_appliance(self, subentry: ConfigSubentry) -> None:
+        app = ApplianceRuntime(subentry.subentry_id, dict(subentry.data))
+        self.appliances[subentry.subentry_id] = app
+        self._refresh_profile(app)
+
+    def _app_data(self, app: ApplianceRuntime) -> dict[str, Any]:
+        return self.data["appliances"].setdefault(
+            app.subentry_id,
+            {"runs": [], "decisions": [], "backfilled": False, "total_saving": 0.0},
+        )
+
+    def _save(self) -> None:
+        self._store.async_delay_save(lambda: self.data, 30)
+
+    def _notify(self) -> None:
+        async_dispatcher_send(self.hass, f"{SIGNAL_UPDATE}_{self.entry.entry_id}")
+
+    # ------------------------------------------------------------- settings
+
+    @property
+    def params(self) -> CostParams:
+        return CostParams(
+            rte=float(self.config.get(CONF_RTE, DEFAULT_RTE)),
+            battery_reserve_soc=float(
+                self.config.get(CONF_RESERVE_SOC, DEFAULT_RESERVE_SOC)
+            ),
+        )
+
+    @property
+    def net_metering_until(self) -> date:
+        try:
+            return date.fromisoformat(
+                str(
+                    self.config.get(CONF_NET_METERING_UNTIL, DEFAULT_NET_METERING_UNTIL)
+                )
+            )
+        except ValueError:
+            return date(2027, 1, 1)
+
+    @property
+    def phase_limit_kw(self) -> float:
+        amps = float(self.config.get(CONF_FUSE_AMPS, 25))
+        margin = float(self.config.get(CONF_MARGIN_PCT, 10)) / 100
+        return round(amps * (1 - margin) * 230 / 1000, 2)
+
+    # ------------------------------------------------------------- quarters
+
+    def refresh_quarters(self, force: bool = False) -> list[Quarter]:
+        """Bouw de kwartieren opnieuw op uit prijs- en planbron (max. elke 5 min)."""
+        now_ts = time_module.monotonic()
+        if not force and self._quarters and now_ts - self._quarters_at < 300:
+            return self._quarters
+        parse = dt_util.parse_datetime
+        prices: dict = {}
+        price_entity = self.config.get(CONF_PRICE_ENTITY)
+        if price_entity and (state := self.hass.states.get(price_entity)):
+            attribute = state.attributes.get(
+                self.config.get(CONF_PRICE_ATTRIBUTE) or DEFAULT_PRICE_ATTRIBUTE
+            )
+            prices = parse_price_quarters(
+                attribute, state.attributes.get("unit_of_measurement"), parse
+            )
+        timeline: dict = {}
+        timeline_entity = self.config.get(CONF_TIMELINE_ENTITY)
+        if timeline_entity and (state := self.hass.states.get(timeline_entity)):
+            timeline = parse_timeline(dict(state.attributes), parse)
+        fallback = None
+        if state := self.hass.states.get(HOUSE_PROFILE_ENTITY):
+            fallback = house_profile(dict(state.attributes))
+        self._quarters = merge_quarters(
+            prices,
+            timeline,
+            from_time=dt_util.now(),
+            count=HORIZON_QUARTERS,
+            net_metering_until=self.net_metering_until,
+            house_fallback=fallback,
+        )
+        self._quarters_at = now_ts
+        self.quarter_costs = quarter_costs(self._quarters, self.params)
+        self.battery_value = battery_value(self._quarters, self.params)
+        return self._quarters
+
+    # ------------------------------------------------------------- sampling
+
+    def _phase_kw(self, phase: str) -> float | None:
+        entity = self.config.get(PHASE_KEYS.get(phase, ""))
+        if not entity or not (state := self.hass.states.get(entity)):
+            return None
+        return power_kw(state.state, state.attributes.get("unit_of_measurement"))
+
+    def _appliance_kw(self, app: ApplianceRuntime) -> float | None:
+        """Vermogen van het apparaat zelf, gemeten of afgeleid uit de fase."""
+        entity = app.config.get(CONF_POWER_ENTITY)
+        if entity:
+            state = self.hass.states.get(entity)
+            if state is None:
+                return None
+            return power_kw(state.state, state.attributes.get("unit_of_measurement"))
+        if app.phase == PHASE_NONE:
+            return None
+        phase_kw = self._phase_kw(app.phase)
+        if phase_kw is None:
+            return None
+        baseline = app.active_meta.get("baseline_kw", 0.0)
+        others = 0.0
+        for other in self.appliances.values():
+            if other is app or other.phase != app.phase:
+                continue
+            if other.config.get(CONF_POWER_ENTITY) and other.state == STATE_RUNNING:
+                others += self._appliance_kw(other) or 0.0
+        return max(phase_kw - baseline - others, 0.0)
+
+    @callback
+    def _handle_tick(self, _now: datetime) -> None:
+        now_ts = time_module.time()
+        for phase, buffer in self._phase_buffers.items():
+            value = self._phase_kw(phase)
+            if value is not None:
+                buffer.append((now_ts, value))
+            while buffer and buffer[0][0] < now_ts - BASELINE_WINDOW_SECONDS:
+                buffer.popleft()
+        for app in self.appliances.values():
+            if app.active is not None:
+                value = self._appliance_kw(app)
+                if value is not None:
+                    app.active.add(now_ts, value)
+        self.refresh_quarters()
+        self._notify()
+
+    # ------------------------------------------------------------- states
+
+    def _sync_initial_state(self, app: ApplianceRuntime) -> None:
+        status = self.hass.states.get(app.config.get(CONF_STATUS_ENTITY, ""))
+        if status and status.state in split_states(app.config.get(CONF_RUNNING_STATES)):
+            # Na een herstart: de lopende run is niet volledig te meten.
+            app.state = STATE_RUNNING
+            app.active_meta = {"partial": True}
+            return
+        armed_entity = app.config.get(CONF_ARMED_ENTITY) or app.config.get(
+            CONF_STATUS_ENTITY
+        )
+        armed = self.hass.states.get(armed_entity or "")
+        if armed and armed.state in split_states(app.config.get(CONF_ARMED_STATES)):
+            decisions = self._app_data(app)["decisions"]
+            last = decisions[-1] if decisions else None
+            if last and last.get("werkelijke_start") is None:
+                # Na een herstart: dezelfde klaarzetting, geen nieuwe beslissing.
+                app.state = STATE_ARMED
+                app.decision = last
+                app.program = last.get("programma")
+                app.armed_at = dt_util.parse_datetime(last.get("klaargezet") or "")
+                return
+            self._arm(app)
+
+    @callback
+    def _handle_state_event(self, event: Event[EventStateChangedData]) -> None:
+        entity_id = event.data["entity_id"]
+        new_state = event.data["new_state"]
+        if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        for app in self.appliances.values():
+            running_states = split_states(app.config.get(CONF_RUNNING_STATES))
+            armed_states = split_states(app.config.get(CONF_ARMED_STATES))
+            status_entity = app.config.get(CONF_STATUS_ENTITY)
+            armed_entity = app.config.get(CONF_ARMED_ENTITY) or status_entity
+            if entity_id == status_entity:
+                if new_state.state in running_states and app.state != STATE_RUNNING:
+                    self._start_run(app)
+                elif (
+                    new_state.state not in running_states and app.state == STATE_RUNNING
+                ):
+                    self._finish_run(app)
+            if entity_id == armed_entity and app.state != STATE_RUNNING:
+                if new_state.state in armed_states and app.state != STATE_ARMED:
+                    self._arm(app)
+                elif new_state.state not in armed_states and app.state == STATE_ARMED:
+                    app.state = STATE_IDLE
+                    app.armed_at = None
+        self._notify()
+
+    def _current_program(self, app: ApplianceRuntime) -> str | None:
+        entity = app.config.get(CONF_PROGRAM_ENTITY)
+        if not entity or not (state := self.hass.states.get(entity)):
+            return None
+        if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+            return None
+        return state.state
+
+    def _refresh_profile(self, app: ApplianceRuntime) -> None:
+        app.profile = build_profile(
+            self._app_data(app)["runs"],
+            app.program,
+            float(app.config.get(CONF_DEFAULT_KWH, DEFAULT_KWH)),
+            int(app.config.get(CONF_DEFAULT_MINUTES, DEFAULT_MINUTES)),
+        )
+
+    def plan_for(self, app: ApplianceRuntime, now: datetime | None = None) -> Plan:
+        """Wat de planner zou doen als dit apparaat nu klaargezet wordt."""
+        now = now or dt_util.now()
+        self._refresh_profile(app)
+        quarters = self.refresh_quarters(force=True)
+        quiet = None
+        begin = parse_time(app.config.get(CONF_QUIET_START))
+        end = parse_time(app.config.get(CONF_QUIET_END))
+        if begin and end:
+            quiet = (begin, end)
+        deadline = deadline_for(
+            now,
+            timedelta(
+                hours=float(
+                    app.config.get(CONF_MAX_DELAY_HOURS, DEFAULT_MAX_DELAY_HOURS)
+                )
+            ),
+            parse_time(app.config.get(CONF_FINISH_BEFORE)),
+        )
+        assert app.profile is not None
+        return plan_run(
+            now, app.profile.quarters, quarters, self.params, deadline, quiet
+        )
+
+    def _arm(self, app: ApplianceRuntime) -> None:
+        now = dt_util.now()
+        app.state = STATE_ARMED
+        app.armed_at = now
+        app.program = self._current_program(app)
+        plan = self.plan_for(app, now)
+        app.decision = {
+            "klaargezet": now.isoformat(),
+            "programma": app.program,
+            "profiel_bron": app.profile.source if app.profile else None,
+            "deadline": plan.deadline.isoformat(),
+            "reden": plan.reason,
+            "beste_start": plan.best.start.isoformat() if plan.best else None,
+            "beste_kosten": round(plan.best.cost, 3) if plan.best else None,
+            "nu_kosten": round(plan.now.cost, 3) if plan.now else None,
+            "opties": [option.as_dict() for option in plan.options],
+            "werkelijke_start": None,
+            "werkelijke_kosten": None,
+            "verschil": None,
+        }
+        decisions = self._app_data(app)["decisions"]
+        decisions.append(app.decision)
+        del decisions[:-MAX_DECISIONS]
+        _LOGGER.info(
+            "%s klaargezet: zou starten om %s (%.2f euro, nu %.2f euro, %s)",
+            app.name,
+            app.decision["beste_start"],
+            app.decision["beste_kosten"] or 0,
+            app.decision["nu_kosten"] or 0,
+            plan.reason,
+        )
+        self._save()
+
+    def _start_run(self, app: ApplianceRuntime) -> None:
+        now = dt_util.now()
+        now_ts = time_module.time()
+        if app.program is None:
+            app.program = self._current_program(app)
+        baseline = 0.0
+        if not app.config.get(CONF_POWER_ENTITY) and app.phase != PHASE_NONE:
+            values = [
+                v
+                for ts, v in self._phase_buffers.get(app.phase, [])
+                if ts < now_ts - 30
+            ]
+            baseline = percentile(values, 0.2) or 0.0
+        app.active = RunAccumulator(now_ts)
+        app.active_meta = {
+            "start": now.isoformat(),
+            "program": app.program,
+            "baseline_kw": baseline,
+            "source": SOURCE_MEASURED
+            if app.config.get(CONF_POWER_ENTITY)
+            else SOURCE_PHASE,
+        }
+        app.state = STATE_RUNNING
+        if app.decision is not None and app.decision.get("werkelijke_start") is None:
+            self._refresh_profile(app)
+            assert app.profile is not None
+            quarters = self.refresh_quarters(force=True)
+            option = evaluate_start(
+                now,
+                app.profile.quarters,
+                {q.start: q for q in quarters},
+                self.battery_value,
+                self.params,
+            )
+            app.decision["werkelijke_start"] = now.isoformat()
+            if option is not None:
+                app.decision["werkelijke_kosten"] = round(option.cost, 3)
+                if app.decision.get("beste_kosten") is not None:
+                    diff = option.cost - app.decision["beste_kosten"]
+                    app.decision["verschil"] = round(diff, 3)
+                    stored = self._app_data(app)
+                    stored["total_saving"] = round(
+                        stored.get("total_saving", 0.0) + diff, 3
+                    )
+            self._save()
+
+    def _finish_run(self, app: ApplianceRuntime) -> None:
+        accumulator = app.active
+        meta = app.active_meta
+        app.active = None
+        app.active_meta = {}
+        app.state = STATE_IDLE
+        app.armed_at = None
+        program = meta.get("program") or app.program
+        app.program = None
+        app.decision = None
+        if accumulator is None or meta.get("partial"):
+            return
+        duration = time_module.time() - accumulator.start_ts
+        if duration < MIN_RUN_SECONDS or accumulator.kwh < MIN_RUN_KWH:
+            return
+        self._store_run(
+            app,
+            {
+                "start": meta.get("start"),
+                "program": program,
+                "quarters": [round(q, 4) for q in accumulator.quarters],
+                "kwh": round(accumulator.kwh, 3),
+                "source": meta.get("source", SOURCE_MEASURED),
+            },
+        )
+
+    def _store_run(self, app: ApplianceRuntime, run: dict[str, Any]) -> None:
+        runs = self._app_data(app)["runs"]
+        if any(existing.get("start") == run.get("start") for existing in runs):
+            return
+        runs.append(run)
+        runs.sort(key=lambda r: r.get("start") or "")
+        del runs[:-MAX_RUNS]
+        self._refresh_profile(app)
+        self._save()
+
+    # ------------------------------------------------------------- backfill
+
+    async def _async_backfill(self, app: ApplianceRuntime) -> None:
+        """Lees eerdere runs uit de recorder, zodat er meteen een profiel is."""
+        from homeassistant.components.recorder import get_instance, history
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        app.backfill_status = "bezig"
+        self._notify()
+        status_entity = app.config.get(CONF_STATUS_ENTITY)
+        power_entity = app.config.get(CONF_POWER_ENTITY)
+        if not power_entity and app.phase != PHASE_NONE:
+            power_entity = self.config.get(PHASE_KEYS[app.phase])
+        if not status_entity or not power_entity:
+            app.backfill_status = "geen bron"
+            return
+        running_states = split_states(app.config.get(CONF_RUNNING_STATES))
+        end = dt_util.utcnow()
+        start = end - timedelta(days=BACKFILL_DAYS)
+        try:
+            recorder = get_instance(self.hass)
+            changes = await recorder.async_add_executor_job(
+                history.state_changes_during_period,
+                self.hass,
+                start,
+                end,
+                status_entity,
+                True,
+            )
+            program_changes: dict = {}
+            if app.config.get(CONF_PROGRAM_ENTITY):
+                program_changes = await recorder.async_add_executor_job(
+                    history.state_changes_during_period,
+                    self.hass,
+                    start,
+                    end,
+                    app.config[CONF_PROGRAM_ENTITY],
+                    True,
+                )
+            stats = await recorder.async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                start,
+                end,
+                {power_entity},
+                "5minute",
+                None,
+                {"mean"},
+            )
+        except Exception:  # noqa: BLE001 - backfill mag de integratie nooit breken
+            _LOGGER.exception("Inlezen van de historie voor %s is mislukt", app.name)
+            app.backfill_status = "mislukt"
+            self._notify()
+            return
+
+        periods = []
+        run_start = None
+        for state in changes.get(status_entity, []):
+            if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                continue
+            if state.state in running_states and run_start is None:
+                run_start = state.last_changed
+            elif state.state not in running_states and run_start is not None:
+                periods.append((run_start, state.last_changed))
+                run_start = None
+
+        unit = None
+        if power_state := self.hass.states.get(power_entity):
+            unit = power_state.attributes.get("unit_of_measurement")
+        rows = [
+            (float(row["start"]), power_kw(row.get("mean"), unit))
+            for row in stats.get(power_entity, [])
+            if row.get("mean") is not None
+        ]
+        programs = [
+            (s.last_changed, s.state)
+            for s in program_changes.get(app.config.get(CONF_PROGRAM_ENTITY, ""), [])
+            if s.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN, "")
+        ]
+        derived = not app.config.get(CONF_POWER_ENTITY)
+        added = 0
+        for begin, finish in periods:
+            run = runs_from_rows(rows, begin, finish, derived)
+            if run is None:
+                continue
+            program = None
+            for changed, value in programs:
+                if (
+                    begin - timedelta(hours=12)
+                    <= changed
+                    <= begin + timedelta(minutes=5)
+                ):
+                    program = value
+            run["program"] = program
+            run["start"] = dt_util.as_local(begin).isoformat()
+            run["source"] = SOURCE_PHASE if derived else SOURCE_MEASURED
+            run["historie"] = True
+            self._store_run(app, run)
+            added += 1
+        self._app_data(app)["backfilled"] = True
+        app.backfill_status = f"klaar ({added} runs)"
+        _LOGGER.info("%s: %s runs uit de historie ingelezen", app.name, added)
+        self._save()
+        self._notify()
+
+
+def runs_from_rows(
+    rows: list[tuple[float, float | None]],
+    begin: datetime,
+    finish: datetime,
+    derived: bool,
+) -> dict[str, Any] | None:
+    """Maak een run (kWh per kwartier) van gemiddelden per 5 minuten.
+
+    ``rows`` zijn (begintijd in seconden, vermogen in kW). Bij een afgeleide
+    meting (fase) gaat de basis eraf: het laagste gemiddelde in het halfuur voor
+    de start.
+    """
+    start_ts = begin.timestamp()
+    end_ts = finish.timestamp()
+    if end_ts - start_ts < MIN_RUN_SECONDS:
+        return None
+    baseline = 0.0
+    if derived:
+        before = [
+            kw
+            for ts, kw in rows
+            if kw is not None and start_ts - 1800 <= ts < start_ts - 300
+        ]
+        if not before:
+            return None
+        baseline = min(before)
+    quarters: list[float] = []
+    for ts, kw in rows:
+        if kw is None or ts < start_ts - 300 or ts >= end_ts:
+            continue
+        overlap = min(ts + 300, end_ts) - max(ts, start_ts)
+        if overlap <= 0:
+            continue
+        index = int((max(ts, start_ts) - start_ts) // 900)
+        while len(quarters) <= index:
+            quarters.append(0.0)
+        quarters[index] += max(kw - baseline, 0.0) * overlap / 3600
+    total = sum(quarters)
+    if total < MIN_RUN_KWH:
+        return None
+    return {"quarters": [round(q, 4) for q in quarters], "kwh": round(total, 3)}

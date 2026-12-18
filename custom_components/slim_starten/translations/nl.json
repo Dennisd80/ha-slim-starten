@@ -1,0 +1,172 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Slim starten",
+        "description": "Versie 0.1 is een simulatie: er wordt niets geschakeld en er gaan geen meldingen uit.",
+        "data": {
+          "price_entity": "Prijssensor (Tibber)",
+          "price_attribute": "Attribuut met kwartierprijzen",
+          "timeline_entity": "OmniBattery-tijdlijn (plan per kwartier)",
+          "phase_power_1": "Verbruik fase L1 (P1)",
+          "phase_power_2": "Verbruik fase L2 (P1)",
+          "phase_power_3": "Verbruik fase L3 (P1)",
+          "fuse_amps": "Hoofdzekering per fase",
+          "margin_pct": "Veiligheidsmarge",
+          "rte": "Rendement accu (RTE)",
+          "reserve_soc": "Accureserve",
+          "net_metering_until": "Saldering tot"
+        },
+        "data_description": {
+          "price_attribute": "Bij Tibber: outlook_quarters.",
+          "timeline_entity": "Meestal sensor.omnibattery_daily_operation_timeline. Leeg: alleen prijzen.",
+          "rte": "Deel van de opgeslagen energie dat terugkomt, bijvoorbeeld 0,82.",
+          "reserve_soc": "Onder deze laadstand rekent de planner niet op de accu.",
+          "net_metering_until": "Tot deze datum is terugleveren evenveel waard als afnemen."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Slim starten is al ingesteld.",
+      "single_instance_allowed": "Slim starten is al ingesteld."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Slim starten",
+        "description": "Versie 0.1 is een simulatie: er wordt niets geschakeld en er gaan geen meldingen uit.",
+        "data": {
+          "price_entity": "Prijssensor (Tibber)",
+          "price_attribute": "Attribuut met kwartierprijzen",
+          "timeline_entity": "OmniBattery-tijdlijn (plan per kwartier)",
+          "phase_power_1": "Verbruik fase L1 (P1)",
+          "phase_power_2": "Verbruik fase L2 (P1)",
+          "phase_power_3": "Verbruik fase L3 (P1)",
+          "fuse_amps": "Hoofdzekering per fase",
+          "margin_pct": "Veiligheidsmarge",
+          "rte": "Rendement accu (RTE)",
+          "reserve_soc": "Accureserve",
+          "net_metering_until": "Saldering tot"
+        },
+        "data_description": {
+          "price_attribute": "Bij Tibber: outlook_quarters.",
+          "timeline_entity": "Meestal sensor.omnibattery_daily_operation_timeline. Leeg: alleen prijzen.",
+          "rte": "Deel van de opgeslagen energie dat terugkomt, bijvoorbeeld 0,82.",
+          "reserve_soc": "Onder deze laadstand rekent de planner niet op de accu.",
+          "net_metering_until": "Tot deze datum is terugleveren evenveel waard als afnemen."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "appliance": {
+      "initiate_flow": {
+        "user": "Apparaat toevoegen"
+      },
+      "entry_type": "Apparaat",
+      "step": {
+        "user": {
+          "title": "Apparaat",
+          "data": {
+            "name": "Naam",
+            "status_entity": "Statussensor",
+            "running_states": "Status tijdens draaien",
+            "armed_entity": "Klaargezet-entiteit",
+            "armed_states": "Status klaargezet",
+            "program_entity": "Programma",
+            "power_entity": "Vermogenssensor",
+            "phase": "Fase",
+            "max_delay_hours": "Maximaal uitstel",
+            "finish_before": "Klaar vóór",
+            "quiet_start": "Stille uren vanaf",
+            "quiet_end": "Stille uren tot",
+            "default_kwh": "Standaardverbruik",
+            "default_minutes": "Standaardlooptijd"
+          },
+          "data_description": {
+            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
+            "running_states": "Komma-gescheiden, bijvoorbeeld run.",
+            "armed_entity": "Leeg: dezelfde als de statussensor.",
+            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Dit moment telt als klaargezet.",
+            "power_entity": "Leeg: het vermogen wordt afgeleid uit de fase.",
+            "phase": "Op welke fase het apparaat zit; nodig als er geen vermogenssensor is.",
+            "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
+            "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
+            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is."
+          }
+        },
+        "reconfigure": {
+          "title": "Apparaat",
+          "data": {
+            "name": "Naam",
+            "status_entity": "Statussensor",
+            "running_states": "Status tijdens draaien",
+            "armed_entity": "Klaargezet-entiteit",
+            "armed_states": "Status klaargezet",
+            "program_entity": "Programma",
+            "power_entity": "Vermogenssensor",
+            "phase": "Fase",
+            "max_delay_hours": "Maximaal uitstel",
+            "finish_before": "Klaar vóór",
+            "quiet_start": "Stille uren vanaf",
+            "quiet_end": "Stille uren tot",
+            "default_kwh": "Standaardverbruik",
+            "default_minutes": "Standaardlooptijd"
+          },
+          "data_description": {
+            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
+            "running_states": "Komma-gescheiden, bijvoorbeeld run.",
+            "armed_entity": "Leeg: dezelfde als de statussensor.",
+            "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Dit moment telt als klaargezet.",
+            "power_entity": "Leeg: het vermogen wordt afgeleid uit de fase.",
+            "phase": "Op welke fase het apparaat zit; nodig als er geen vermogenssensor is.",
+            "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
+            "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
+            "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Apparaat bijgewerkt."
+      }
+    }
+  },
+  "selector": {
+    "phase": {
+      "options": {
+        "none": "Geen / eigen meter",
+        "1": "L1",
+        "2": "L2",
+        "3": "L3"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "effective_price": {
+        "name": "Effectieve prijs"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "inactief": "Inactief",
+          "klaargezet": "Klaargezet",
+          "bezig": "Bezig"
+        }
+      },
+      "planned_start": {
+        "name": "Geplande start (simulatie)"
+      },
+      "expected_cost": {
+        "name": "Verwachte kosten"
+      },
+      "profile": {
+        "name": "Profiel"
+      },
+      "simulated_saving": {
+        "name": "Gesimuleerde besparing"
+      }
+    }
+  }
+}
