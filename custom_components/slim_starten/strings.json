@@ -170,6 +170,9 @@
       },
       "simulated_saving": {
         "name": "Simulated saving"
+      },
+      "judged_runs": {
+        "name": "Judged runs"
       }
     }
   }

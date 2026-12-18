@@ -8,6 +8,9 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.slim_starten.const import DOMAIN, SUBENTRY_APPLIANCE
+from custom_components.slim_starten.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 
 PRICE = "sensor.prijs"
 
@@ -105,6 +108,15 @@ async def test_simulated_run(hass: HomeAssistant) -> None:
     assert app.state == "bezig"
     assert app.decision["werkelijke_kosten"] is not None
     assert app.decision["verschil"] > 0
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    info = next(iter(diag["apparaten"].values()))
+    assert info["samenvatting"]["beoordeeld"] == 1
+    assert info["samenvatting"]["ander_moment"] == 1
+    assert diag["kwartieren"]
+
+    judged = hass.states.get("sensor.vaatwasser_slim_starten_judged_runs")
+    assert judged is not None and judged.state == "1"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 

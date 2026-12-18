@@ -17,6 +17,7 @@ from . import SlimStartenConfigEntry
 from .const import DOMAIN, SIGNAL_UPDATE, STATE_ARMED, STATE_IDLE, STATE_RUNNING
 from .planner import QUARTER
 from .runtime import ApplianceRuntime, SlimStartenRuntime
+from .summary import summary
 
 PRICE_UNIT = "EUR/kWh"
 
@@ -36,6 +37,7 @@ async def async_setup_entry(
                 ExpectedCostSensor(runtime, app),
                 ProfileSensor(runtime, app),
                 SimulatedSavingSensor(runtime, app),
+                JudgedRunsSensor(runtime, app),
             ],
             config_subentry_id=subentry_id,
         )
@@ -291,3 +293,23 @@ class SimulatedSavingSensor(_ApplianceBase):
                 for d in decisions[-10:]
             ]
         }
+
+
+class JudgedRunsSensor(_ApplianceBase):
+    """Hoeveel runs de planner al heeft kunnen beoordelen, en met welk resultaat."""
+
+    _attr_native_unit_of_measurement = "runs"
+
+    def __init__(self, runtime, app):
+        super().__init__(runtime, app, "judged_runs")
+
+    def _summary(self) -> dict[str, Any]:
+        return summary(self.runtime._app_data(self.app)["decisions"])
+
+    @property
+    def native_value(self) -> int:
+        return self._summary()["beoordeeld"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {k: v for k, v in self._summary().items() if k != "beoordeeld"}

@@ -25,9 +25,38 @@ Home Assistant-integratie die grote verbruikers (vaatwasser, wasmachine, droger)
 | `sensor.<apparaat>_slim_starten_geplande_start_simulatie` | Wanneer de planner had willen starten |
 | `sensor.<apparaat>_slim_starten_verwachte_kosten` | Kosten bij die start; `nu_starten` en de opties in attributen |
 | `sensor.<apparaat>_slim_starten_profiel` | kWh van het profiel, met looptijd, piek en de laatste runs |
-| `sensor.<apparaat>_slim_starten_gesimuleerde_besparing` | Opgeteld verschil tussen de werkelijke start en het plan |
+| `sensor.<apparaat>_slim_starten_gesimuleerde_besparing` | Opgeteld verschil tussen de werkelijke start en het plan; de laatste beslissingen in `beslissingen` |
+| `sensor.<apparaat>_slim_starten_beoordeelde_runs` | Aantal beoordeelde runs, hoe vaak de planner een ander moment koos, gemiddeld en grootste verschil |
 
 De entity-id's volgen de taal van Home Assistant bij het aanmaken.
+
+**Diagnostiek:** Instellingen → Apparaten en diensten → Slim starten → ⋮ → **Diagnostiek downloaden** geeft alle beslissingen, runs, profielen en de effectieve prijs per kwartier in één bestand.
+
+### Dashboardkaart
+
+```yaml
+type: vertical-stack
+cards:
+  - type: entities
+    title: Slim starten (simulatie)
+    entities:
+      - sensor.slim_starten_effectieve_prijs
+      - sensor.vaatwasser_slim_starten_status
+      - sensor.vaatwasser_slim_starten_geplande_start_simulatie
+      - sensor.vaatwasser_slim_starten_beoordeelde_runs
+      - sensor.vaatwasser_slim_starten_gesimuleerde_besparing
+  - type: markdown
+    title: Vaatwasser – planner tegenover werkelijk
+    content: |
+      {% set d = state_attr('sensor.vaatwasser_slim_starten_gesimuleerde_besparing', 'beslissingen') or [] %}
+      | Klaargezet | Planner | Werkelijk | Verschil |
+      |---|---|---|---|
+      {% for x in d | reverse -%}
+      | {{ as_timestamp(x.klaargezet) | timestamp_custom('%d-%m %H:%M') }} | {{ (as_timestamp(x.beste_start) | timestamp_custom('%H:%M')) if x.beste_start else '–' }} | {{ (as_timestamp(x.werkelijke_start) | timestamp_custom('%H:%M')) if x.werkelijke_start else '–' }} | {{ ('€ %.2f' | format(x.verschil)) if x.verschil is not none else '–' }} |
+      {% endfor %}
+```
+
+Een positief verschil betekent dat de planner goedkoper was geweest dan de werkelijke start.
 
 ## Installatie
 

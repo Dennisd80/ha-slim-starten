@@ -170,6 +170,9 @@
       },
       "simulated_saving": {
         "name": "Gesimuleerde besparing"
+      },
+      "judged_runs": {
+        "name": "Beoordeelde runs"
       }
     }
   }
