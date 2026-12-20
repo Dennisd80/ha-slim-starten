@@ -18,13 +18,18 @@ def summary(decisions: list[dict[str, Any]]) -> dict[str, Any]:
     for decision in judged:
         best = dt_util.parse_datetime(decision.get("beste_start") or "")
         actual = dt_util.parse_datetime(decision.get("werkelijke_start") or "")
-        if best and actual and abs((best - actual).total_seconds()) > 15 * 60:
+        if (
+            best
+            and actual
+            and abs((best - actual).total_seconds()) > 15 * 60
+            and decision["verschil"] >= 0.01
+        ):
             differs += 1
     total = sum(d["verschil"] for d in judged)
     return {
         "beoordeeld": len(judged),
         "ander_moment": differs,
-        "totaal_verschil": round(total, 2),
+        "totaal_verschil": round(total, 3),
         "gemiddeld_verschil": round(total / len(judged), 3) if judged else None,
         "grootste_verschil": max((d["verschil"] for d in judged), default=None),
     }

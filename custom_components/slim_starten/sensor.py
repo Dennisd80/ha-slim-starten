@@ -38,6 +38,7 @@ async def async_setup_entry(
                 ProfileSensor(runtime, app),
                 SimulatedSavingSensor(runtime, app),
                 JudgedRunsSensor(runtime, app),
+                BestMomentSensor(runtime, app),
             ],
             config_subentry_id=subentry_id,
         )
@@ -262,7 +263,7 @@ class SimulatedSavingSensor(_ApplianceBase):
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_native_unit_of_measurement = "EUR"
-    _attr_suggested_display_precision = 2
+    _attr_suggested_display_precision = 3
     _unrecorded_attributes = frozenset({"beslissingen"})
 
     def __init__(self, runtime, app):
@@ -270,7 +271,7 @@ class SimulatedSavingSensor(_ApplianceBase):
 
     @property
     def native_value(self) -> float:
-        return round(self.runtime._app_data(self.app).get("total_saving", 0.0), 2)
+        return round(self.runtime._app_data(self.app).get("total_saving", 0.0), 3)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -313,3 +314,32 @@ class JudgedRunsSensor(_ApplianceBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {k: v for k, v in self._summary().items() if k != "beoordeeld"}
+
+
+class BestMomentSensor(_ApplianceBase):
+    """Goedkoopste startmoment in de komende periode, ook zonder klaarzetten."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, runtime, app):
+        super().__init__(runtime, app, "best_moment")
+
+    @property
+    def native_value(self) -> datetime | None:
+        plan = self.app.outlook
+        return plan.best.start if plan and plan.best else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        plan = self.app.outlook
+        if plan is None or plan.best is None:
+            return {"reden": plan.reason if plan else "apparaat staat klaar of draait"}
+        saving = plan.saving
+        return {
+            "kosten": round(plan.best.cost, 3),
+            "nu_starten": round(plan.now.cost, 3) if plan.now else None,
+            "besparing_als_je_wacht": round(saving, 3) if saving is not None else None,
+            "eind": plan.best.end.isoformat(),
+            "deadline": plan.deadline.isoformat(),
+            "reden": plan.reason,
+        }

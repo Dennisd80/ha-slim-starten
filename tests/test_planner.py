@@ -21,7 +21,9 @@ from custom_components.slim_starten.sources import (
     merge_quarters,
     parse_price_quarters,
     parse_timeline,
+    solar_quarters_from_wh_hours,
 )
+from custom_components.slim_starten.summary import summary
 
 TZ = timezone(timedelta(hours=1))
 NOW = datetime(2026, 12, 18, 20, 3, tzinfo=TZ)
@@ -220,3 +222,49 @@ def test_implausible_run_is_ignored():
     profile = build_profile(runs, "eco", 1.0, 60)
     assert profile.runs == 2
     assert profile.quarters == [0.2, 0.3]
+
+
+def test_forecast_solar_fills_missing_solar():
+    solar = solar_quarters_from_wh_hours(
+        {"2026-12-19T12:00:00+01:00": 800}, datetime.fromisoformat
+    )
+    noon = datetime(2026, 12, 19, 12, 0, tzinfo=TZ)
+    assert solar[noon] == 0.2
+    merged = merge_quarters(
+        {noon: (0.30, 0.15)},
+        {},
+        from_time=noon,
+        count=1,
+        net_metering_until=date(2027, 1, 1),
+        solar_fallback=solar,
+    )
+    assert merged[0].solar_kwh == 0.2
+    # Het accuplan gaat voor als het zon heeft.
+    merged = merge_quarters(
+        {noon: (0.30, 0.15)},
+        {noon: {"solar_kwh": 0.05}},
+        from_time=noon,
+        count=1,
+        net_metering_until=date(2027, 1, 1),
+        solar_fallback=solar,
+    )
+    assert merged[0].solar_kwh == 0.05
+
+
+def test_summary_counts_other_moment_only_from_one_cent():
+    decisions = [
+        {
+            "beste_start": "2026-12-19T23:30:00+01:00",
+            "werkelijke_start": "2026-12-20T03:45:00+01:00",
+            "verschil": 0.003,
+        },
+        {
+            "beste_start": "2026-12-19T23:30:00+01:00",
+            "werkelijke_start": "2026-12-20T03:45:00+01:00",
+            "verschil": 0.05,
+        },
+    ]
+    result = summary(decisions)
+    assert result["beoordeeld"] == 2
+    assert result["ander_moment"] == 1
+    assert result["totaal_verschil"] == 0.053

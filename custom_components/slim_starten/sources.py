@@ -124,6 +124,7 @@ def merge_quarters(
     count: int,
     net_metering_until: date,
     house_fallback: dict[int, float] | None = None,
+    solar_fallback: dict[datetime, float] | None = None,
 ) -> list[Quarter]:
     """Voeg prijzen en het accuplan samen tot een lijst kwartieren.
 
@@ -153,12 +154,37 @@ def merge_quarters(
                 start=start,
                 price=price,
                 export_price=export,
-                solar_kwh=plan.get("solar_kwh", 0.0) or 0.0,
+                solar_kwh=solar_for(plan, start, solar_fallback),
                 house_kwh=house or 0.0,
                 battery_discharge_kwh=plan.get("battery_discharge_kwh", 0.0) or 0.0,
                 battery_soc=plan.get("battery_soc"),
             )
         )
+    return out
+
+
+def solar_for(
+    plan: dict, start: datetime, fallback: dict[datetime, float] | None
+) -> float:
+    """Zon uit het accuplan; ontbreekt die (morgen), dan uit Forecast.Solar."""
+    value = plan.get("solar_kwh")
+    if value is None and fallback is not None:
+        return fallback.get(start, 0.0)
+    return value or 0.0
+
+
+def solar_quarters_from_wh_hours(
+    wh_hours: dict[str, float], parse: ParseDatetime
+) -> dict[datetime, float]:
+    """Zet Forecast.Solar-uurwaarden (Wh per uur) om naar kWh per kwartier."""
+    out: dict[datetime, float] = {}
+    for key, wh in wh_hours.items():
+        start = _parse(parse, key)
+        if start is None or not isinstance(wh, (int, float)):
+            continue
+        for index in range(4):
+            moment = start + index * QUARTER
+            out[moment] = out.get(moment, 0.0) + wh / 4000
     return out
 
 

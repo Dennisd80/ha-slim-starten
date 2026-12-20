@@ -96,7 +96,13 @@ from .profiles import (
     percentile,
     plausible,
 )
-from .sources import house_profile, merge_quarters, parse_price_quarters, parse_timeline
+from .sources import (
+    house_profile,
+    merge_quarters,
+    parse_price_quarters,
+    parse_timeline,
+    solar_quarters_from_wh_hours,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -146,6 +152,7 @@ class ApplianceRuntime:
     decision: dict[str, Any] | None = None
     profile: Profile | None = None
     backfill_status: str = "wacht"
+    outlook: Plan | None = None
 
     @property
     def name(self) -> str:
@@ -173,6 +180,8 @@ class SlimStartenRuntime:
         self._quarters: list[Quarter] = []
         self._quarters_at: float = 0.0
         self.quarter_costs: list[QuarterCost] = []
+        self._solar: dict[datetime, float] = {}
+        self._outlook_at: float = 0.0
         self.battery_value: float | None = None
 
     # ------------------------------------------------------------------ setup
@@ -208,6 +217,12 @@ class SlimStartenRuntime:
                 self.hass, self._handle_tick, timedelta(seconds=SAMPLE_SECONDS)
             )
         )
+        await self._async_refresh_solar()
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._async_refresh_solar, timedelta(minutes=15)
+            )
+        )
         self.refresh_quarters(force=True)
         for app in self.appliances.values():
             self._sync_initial_state(app)
@@ -219,6 +234,7 @@ class SlimStartenRuntime:
                 )
             else:
                 app.backfill_status = "klaar"
+        self._refresh_outlook()
 
     async def async_unload(self) -> None:
         for unsub in self._unsubs:
@@ -302,11 +318,35 @@ class SlimStartenRuntime:
             count=HORIZON_QUARTERS,
             net_metering_until=self.net_metering_until,
             house_fallback=fallback,
+            solar_fallback=self._solar or None,
         )
         self._quarters_at = now_ts
         self.quarter_costs = quarter_costs(self._quarters, self.params)
         self.battery_value = battery_value(self._quarters, self.params)
         return self._quarters
+
+    async def _async_refresh_solar(self, _now: datetime | None = None) -> None:
+        """Zonverwachting per kwartier uit alle Forecast.Solar-vlakken."""
+        try:
+            from homeassistant.components.forecast_solar.energy import (
+                async_get_solar_forecast,
+            )
+        except ImportError:
+            return
+        combined: dict[datetime, float] = {}
+        for entry in self.hass.config_entries.async_entries("forecast_solar"):
+            try:
+                forecast = await async_get_solar_forecast(self.hass, entry.entry_id)
+            except Exception:  # noqa: BLE001 - een ontbrekende verwachting is geen fout
+                continue
+            if not forecast:
+                continue
+            for start, kwh in solar_quarters_from_wh_hours(
+                forecast.get("wh_hours", {}), dt_util.parse_datetime
+            ).items():
+                combined[start] = combined.get(start, 0.0) + kwh
+        self._solar = combined
+        self._quarters_at = 0.0
 
     # ------------------------------------------------------------- sampling
 
@@ -375,7 +415,20 @@ class SlimStartenRuntime:
             if value is not None:
                 app.active.add(now_ts, value)
         self.refresh_quarters()
+        if now_ts - self._outlook_at >= 300:
+            self._outlook_at = now_ts
+            self._refresh_outlook()
         self._notify()
+
+    def _refresh_outlook(self) -> None:
+        """Beste moment voor elk apparaat dat nu niet klaarstaat of draait."""
+        now = dt_util.now()
+        for app in self.appliances.values():
+            app.outlook = (
+                self.plan_for(app, now, force=False)
+                if app.state == STATE_IDLE
+                else None
+            )
 
     # ------------------------------------------------------------- states
 
@@ -444,11 +497,13 @@ class SlimStartenRuntime:
             int(app.config.get(CONF_DEFAULT_MINUTES, DEFAULT_MINUTES)),
         )
 
-    def plan_for(self, app: ApplianceRuntime, now: datetime | None = None) -> Plan:
+    def plan_for(
+        self, app: ApplianceRuntime, now: datetime | None = None, force: bool = True
+    ) -> Plan:
         """Wat de planner zou doen als dit apparaat nu klaargezet wordt."""
         now = now or dt_util.now()
         self._refresh_profile(app)
-        quarters = self.refresh_quarters(force=True)
+        quarters = self.refresh_quarters(force=force)
         quiet = None
         begin = parse_time(app.config.get(CONF_QUIET_START))
         end = parse_time(app.config.get(CONF_QUIET_END))

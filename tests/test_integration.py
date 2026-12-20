@@ -93,6 +93,9 @@ async def test_simulated_run(hass: HomeAssistant) -> None:
 
     status = hass.states.get("sensor.vaatwasser_slim_starten_status")
     assert status is not None and status.state == "inactief"
+    best = hass.states.get("sensor.vaatwasser_slim_starten_best_moment")
+    assert best is not None and best.state not in ("unknown", "unavailable")
+    assert float(best.attributes["besparing_als_je_wacht"]) > 0
 
     hass.states.async_set("sensor.vaatwasser_status", "delayedstart")
     await hass.async_block_till_done()

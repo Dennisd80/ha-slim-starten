@@ -26,6 +26,7 @@ Home Assistant-integratie die grote verbruikers (vaatwasser, wasmachine, droger)
 | `sensor.<apparaat>_slim_starten_verwachte_kosten` | Kosten bij die start; `nu_starten` en de opties in attributen |
 | `sensor.<apparaat>_slim_starten_profiel` | kWh van het profiel, met looptijd, piek en de laatste runs |
 | `sensor.<apparaat>_slim_starten_gesimuleerde_besparing` | Opgeteld verschil tussen de werkelijke start en het plan; de laatste beslissingen in `beslissingen` |
+| `sensor.<apparaat>_slim_starten_beste_moment` | Goedkoopste start binnen het maximale uitstel, ook zonder klaarzetten; `besparing_als_je_wacht` t.o.v. nu starten |
 | `sensor.<apparaat>_slim_starten_beoordeelde_runs` | Aantal beoordeelde runs, hoe vaak de planner een ander moment koos, gemiddeld en grootste verschil |
 
 De entity-id's volgen de taal van Home Assistant bij het aanmaken.
@@ -56,7 +57,7 @@ cards:
       {% endfor %}
 ```
 
-Een positief verschil betekent dat de planner goedkoper was geweest dan de werkelijke start.
+Een positief verschil betekent dat de planner goedkoper was geweest dan de werkelijke start. "Ander moment" telt alleen runs waar de planner minstens een kwartier anders én minstens een cent goedkoper had gekozen.
 
 ## Installatie
 
@@ -81,7 +82,7 @@ Daarna per apparaat **Apparaat toevoegen**:
 | Veld | Vaatwasser (Home Connect) | Wasmachine (Miele) |
 | --- | --- | --- |
 | Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine` |
-| Status tijdens draaien | `run` | `in_use, pause, rinse_hold` |
+| Status tijdens draaien | `run, pause, actionrequired` | `in_use, pause, rinse_hold` |
 | Status klaargezet | `delayedstart` | leeg |
 | Programma | `select.vaatwasser_actieve_programma` | `sensor.wasmachine_programma` |
 | Energieteller | leeg | `sensor.wasmachine_energieverbruik` |
@@ -91,6 +92,7 @@ Daarna per apparaat **Apparaat toevoegen**:
 
 - **Zonder klaarzetten** (Status klaargezet leeg) beoordeelt de planner de start op de machine zelf: wat had hij gekozen als het apparaat op dat moment klaargezet was?
 - **Miele**: de status `programmed` komt ook voor zonder dat er een was in zit (de machine meldt zich meerdere keren per dag even aan), dus die is niet geschikt als klaargezet-moment. `not_connected` midden in een run wordt genegeerd.
+- **Zonverwachting**: vandaag komt de zon uit het plan van OmniBattery; voor morgen (dat het plan niet heeft) uit alle Forecast.Solar-vlakken, opgeteld.
 - **Energieteller**: de kWh-teller van het apparaat zelf (Miele) gaat voor op een vermogenssensor of de fase.
 
 ## Verwijderen

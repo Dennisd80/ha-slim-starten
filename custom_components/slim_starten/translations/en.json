@@ -173,6 +173,9 @@
       },
       "judged_runs": {
         "name": "Judged runs"
+      },
+      "best_moment": {
+        "name": "Best moment"
       }
     }
   }
