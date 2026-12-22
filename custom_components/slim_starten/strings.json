@@ -67,6 +67,13 @@
       "entry_type": "Appliance",
       "step": {
         "user": {
+          "title": "Which device?",
+          "description": "Pick a device from Home Assistant, such as a Home Connect or Miele machine or a smart plug. The details Slim starten recognises are filled in. Leave empty to fill in everything yourself.",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "details": {
           "title": "Appliance",
           "data": {
             "name": "Name",
@@ -83,10 +90,13 @@
             "quiet_end": "Quiet hours until",
             "default_kwh": "Default consumption",
             "default_minutes": "Default duration",
-            "energy_entity": "Energy counter (kWh)"
+            "energy_entity": "Energy counter (kWh)",
+            "running_above_w": "Running above",
+            "off_delay_minutes": "Finished after",
+            "disturb_entities": "Interfering appliances on this phase"
           },
           "data_description": {
-            "status_entity": "For example sensor.dishwasher_status.",
+            "status_entity": "For example sensor.dishwasher_status. Leave empty when running is detected from power.",
             "running_states": "Comma separated, for example run.",
             "armed_entity": "Empty: same as the status sensor.",
             "armed_states": "Comma separated, for example delayedstart. Empty: no arming; the start on the machine itself is assessed.",
@@ -95,7 +105,10 @@
             "finish_before": "Optional: done by this time.",
             "quiet_start": "Optional: the appliance may not run in these hours.",
             "default_kwh": "Used until a profile has been learned.",
-            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor."
+            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor.",
+            "running_above_w": "For a smart plug: above this power the appliance is running. Leave the status sensor empty.",
+            "off_delay_minutes": "How long the power must stay below the threshold before the run is finished.",
+            "disturb_entities": "Only needed without its own meter: runs during which one of these was on do not count towards the profile."
           }
         },
         "reconfigure": {
@@ -115,10 +128,13 @@
             "quiet_end": "Quiet hours until",
             "default_kwh": "Default consumption",
             "default_minutes": "Default duration",
-            "energy_entity": "Energy counter (kWh)"
+            "energy_entity": "Energy counter (kWh)",
+            "running_above_w": "Running above",
+            "off_delay_minutes": "Finished after",
+            "disturb_entities": "Interfering appliances on this phase"
           },
           "data_description": {
-            "status_entity": "For example sensor.dishwasher_status.",
+            "status_entity": "For example sensor.dishwasher_status. Leave empty when running is detected from power.",
             "running_states": "Comma separated, for example run.",
             "armed_entity": "Empty: same as the status sensor.",
             "armed_states": "Comma separated, for example delayedstart. Empty: no arming; the start on the machine itself is assessed.",
@@ -127,12 +143,19 @@
             "finish_before": "Optional: done by this time.",
             "quiet_start": "Optional: the appliance may not run in these hours.",
             "default_kwh": "Used until a profile has been learned.",
-            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor."
+            "energy_entity": "Optional: the appliance's own kWh counter, e.g. a Miele energy sensor. Takes precedence over the power sensor.",
+            "running_above_w": "For a smart plug: above this power the appliance is running. Leave the status sensor empty.",
+            "off_delay_minutes": "How long the power must stay below the threshold before the run is finished.",
+            "disturb_entities": "Only needed without its own meter: runs during which one of these was on do not count towards the profile."
           }
         }
       },
       "abort": {
         "reconfigure_successful": "Appliance updated."
+      },
+      "error": {
+        "power_needed": "Enter a power sensor to detect running from power.",
+        "status_needed": "Enter a status sensor with its running states, or a power sensor with a threshold."
       }
     }
   },

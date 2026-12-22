@@ -32,6 +32,7 @@ from .const import (
     CONF_ARMED_STATES,
     CONF_DEFAULT_KWH,
     CONF_DEFAULT_MINUTES,
+    CONF_DISTURB_ENTITIES,
     CONF_ENERGY_ENTITY,
     CONF_FINISH_BEFORE,
     CONF_FUSE_AMPS,
@@ -39,6 +40,7 @@ from .const import (
     CONF_MAX_DELAY_HOURS,
     CONF_NAME,
     CONF_NET_METERING_UNTIL,
+    CONF_OFF_DELAY_MINUTES,
     CONF_PHASE,
     CONF_PHASE_1,
     CONF_PHASE_2,
@@ -51,6 +53,7 @@ from .const import (
     CONF_QUIET_START,
     CONF_RESERVE_SOC,
     CONF_RTE,
+    CONF_RUNNING_ABOVE_W,
     CONF_RUNNING_STATES,
     CONF_STATUS_ENTITY,
     CONF_TIMELINE_ENTITY,
@@ -58,6 +61,7 @@ from .const import (
     DEFAULT_MAX_DELAY_HOURS,
     DEFAULT_MINUTES,
     DEFAULT_NET_METERING_UNTIL,
+    DEFAULT_OFF_DELAY_MINUTES,
     DEFAULT_PRICE_ATTRIBUTE,
     DEFAULT_RESERVE_SOC,
     DEFAULT_RTE,
@@ -69,6 +73,7 @@ from .const import (
     PHASE_NONE,
     SAMPLE_SECONDS,
     SIGNAL_UPDATE,
+    START_HOLD_SECONDS,
     STATE_ARMED,
     STATE_IDLE,
     STATE_RUNNING,
@@ -109,6 +114,8 @@ _LOGGER = logging.getLogger(__name__)
 # Geen echte statuswissel: verbinding weg of onbekend.
 IGNORED_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, "not_connected")
 PHASE_KEYS = {"1": CONF_PHASE_1, "2": CONF_PHASE_2, "3": CONF_PHASE_3}
+# Statussen waarin een storend apparaat stroom gebruikt; getallen: boven nul.
+ACTIVE_STATES = {"on", "run", "running", "in_use", "heating", "cooling"}
 HOUSE_PROFILE_ENTITY = "sensor.omnibattery_expected_home_consumption_profile"
 
 
@@ -153,6 +160,10 @@ class ApplianceRuntime:
     profile: Profile | None = None
     backfill_status: str = "wacht"
     outlook: Plan | None = None
+    # Alleen bij herkennen op vermogen.
+    pending: RunAccumulator | None = None
+    seen_idle: bool = False
+    below_since: float | None = None
 
     @property
     def name(self) -> str:
@@ -161,6 +172,14 @@ class ApplianceRuntime:
     @property
     def phase(self) -> str:
         return str(self.config.get(CONF_PHASE) or PHASE_NONE)
+
+    @property
+    def running_above_kw(self) -> float | None:
+        """Drempel als draaien herkend wordt aan het vermogen, anders None."""
+        watts = self.config.get(CONF_RUNNING_ABOVE_W)
+        if not watts or not self.config.get(CONF_POWER_ENTITY):
+            return None
+        return float(watts) / 1000
 
 
 class SlimStartenRuntime:
@@ -370,13 +389,65 @@ class SlimStartenRuntime:
         if phase_kw is None:
             return None
         baseline = app.active_meta.get("baseline_kw", 0.0)
-        others = 0.0
-        for other in self.appliances.values():
-            if other is app or other.phase != app.phase:
+        return max(phase_kw - baseline - self._measured_kw(app.phase), 0.0)
+
+    def _measured_kw(self, phase: str) -> float:
+        """Vermogen van de apparaten op deze fase met een eigen meter."""
+        return sum(
+            self._appliance_kw(app) or 0.0
+            for app in self.appliances.values()
+            if app.phase == phase and app.config.get(CONF_POWER_ENTITY)
+        )
+
+    def _disturbed(self, app: ApplianceRuntime) -> bool:
+        """Draait er een ongemeten apparaat mee op dezelfde fase?"""
+        for entity in app.config.get(CONF_DISTURB_ENTITIES) or []:
+            state = self.hass.states.get(entity)
+            if state is None or state.state in IGNORED_STATES:
                 continue
-            if other.config.get(CONF_POWER_ENTITY) and other.state == STATE_RUNNING:
-                others += self._appliance_kw(other) or 0.0
-        return max(phase_kw - baseline - others, 0.0)
+            if state.state in ACTIVE_STATES:
+                return True
+            try:
+                if float(state.state) > 0:
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def _track_power_state(self, app: ApplianceRuntime, now_ts: float) -> None:
+        """Herken start en einde aan het vermogen (slimme stekker)."""
+        threshold = app.running_above_kw
+        if threshold is None or (value := self._appliance_kw(app)) is None:
+            return
+        if value > threshold:
+            app.below_since = None
+            if app.state == STATE_RUNNING:
+                return
+            if not app.seen_idle:
+                # Draaide al voor we meekeken: niet volledig te meten.
+                app.state = STATE_RUNNING
+                app.active_meta = {"partial": True}
+                return
+            if app.pending is None:
+                app.pending = RunAccumulator(now_ts)
+                return
+            app.pending.add(now_ts, value)
+            if now_ts - app.pending.start_ts >= START_HOLD_SECONDS:
+                pending, app.pending = app.pending, None
+                self._start_run(app, pending)
+            return
+        app.seen_idle = True
+        app.pending = None
+        if app.state != STATE_RUNNING:
+            return
+        if app.below_since is None:
+            app.below_since = now_ts
+        delay = float(
+            app.config.get(CONF_OFF_DELAY_MINUTES) or DEFAULT_OFF_DELAY_MINUTES
+        )
+        if now_ts - app.below_since >= delay * 60:
+            app.below_since = None
+            self._finish_run(app)
 
     def _energy_kwh(self, app: ApplianceRuntime) -> float | None:
         """Stand van de energieteller van het apparaat (kWh), bijv. Miele."""
@@ -397,12 +468,15 @@ class SlimStartenRuntime:
         for phase, buffer in self._phase_buffers.items():
             value = self._phase_kw(phase)
             if value is not None:
-                buffer.append((now_ts, value))
+                buffer.append((now_ts, max(value - self._measured_kw(phase), 0.0)))
             while buffer and buffer[0][0] < now_ts - BASELINE_WINDOW_SECONDS:
                 buffer.popleft()
         for app in self.appliances.values():
+            self._track_power_state(app, now_ts)
             if app.active is None:
                 continue
+            if self._disturbed(app):
+                app.active_meta["disturbed"] = True
             if app.config.get(CONF_ENERGY_ENTITY):
                 total = self._energy_kwh(app)
                 last = app.active_meta.get("energy_kwh")
@@ -433,6 +507,8 @@ class SlimStartenRuntime:
     # ------------------------------------------------------------- states
 
     def _sync_initial_state(self, app: ApplianceRuntime) -> None:
+        if app.running_above_kw is not None:
+            return
         status = self.hass.states.get(app.config.get(CONF_STATUS_ENTITY, ""))
         if status and status.state in split_states(app.config.get(CONF_RUNNING_STATES)):
             # Na een herstart: de lopende run is niet volledig te meten.
@@ -466,7 +542,7 @@ class SlimStartenRuntime:
             armed_states = split_states(app.config.get(CONF_ARMED_STATES))
             status_entity = app.config.get(CONF_STATUS_ENTITY)
             armed_entity = app.config.get(CONF_ARMED_ENTITY) or status_entity
-            if entity_id == status_entity:
+            if entity_id == status_entity and app.running_above_kw is None:
                 if new_state.state in running_states and app.state != STATE_RUNNING:
                     self._start_run(app)
                 elif (
@@ -509,6 +585,7 @@ class SlimStartenRuntime:
         end = parse_time(app.config.get(CONF_QUIET_END))
         if begin and end:
             quiet = (begin, end)
+        assert app.profile is not None
         deadline = deadline_for(
             now,
             timedelta(
@@ -517,8 +594,9 @@ class SlimStartenRuntime:
                 )
             ),
             parse_time(app.config.get(CONF_FINISH_BEFORE)),
+            # Een kwartier extra: starten kan pas op het volgende kwartier.
+            timedelta(minutes=app.profile.minutes + 15),
         )
-        assert app.profile is not None
         return plan_run(
             now, app.profile.quarters, quarters, self.params, deadline, quiet
         )
@@ -562,7 +640,9 @@ class SlimStartenRuntime:
         )
         self._save()
 
-    def _start_run(self, app: ApplianceRuntime) -> None:
+    def _start_run(
+        self, app: ApplianceRuntime, pending: RunAccumulator | None = None
+    ) -> None:
         now = dt_util.now()
         now_ts = time_module.time()
         if app.program is None:
@@ -579,12 +659,14 @@ class SlimStartenRuntime:
                 if ts < now_ts - 30
             ]
             baseline = percentile(values, 0.2) or 0.0
-        app.active = RunAccumulator(now_ts)
+        app.active = pending or RunAccumulator(now_ts)
         measured = bool(
             app.config.get(CONF_ENERGY_ENTITY) or app.config.get(CONF_POWER_ENTITY)
         )
         app.active_meta = {
-            "start": now.isoformat(),
+            "start": dt_util.as_local(
+                dt_util.utc_from_timestamp(app.active.start_ts)
+            ).isoformat(),
             "program": app.program,
             "baseline_kw": baseline,
             "energy_kwh": self._energy_kwh(app),
@@ -641,6 +723,7 @@ class SlimStartenRuntime:
                 "quarters": [round(q, 4) for q in accumulator.quarters],
                 "kwh": round(accumulator.kwh, 3),
                 "source": meta.get("source", SOURCE_MEASURED),
+                **({"verstoord": True} if meta.get("disturbed") else {}),
             },
         )
 
@@ -677,8 +760,9 @@ class SlimStartenRuntime:
         power_entity = energy_entity or app.config.get(CONF_POWER_ENTITY)
         if not power_entity and app.phase != PHASE_NONE:
             power_entity = self.config.get(PHASE_KEYS[app.phase])
-        if not status_entity or not power_entity:
-            app.backfill_status = "geen bron"
+        if app.running_above_kw is not None or not status_entity or not power_entity:
+            # Zonder statushistorie leert de planner vanaf de eerste run.
+            app.backfill_status = "leert vanaf nu"
             return
         running_states = split_states(app.config.get(CONF_RUNNING_STATES))
         end = dt_util.utcnow()

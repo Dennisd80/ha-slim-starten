@@ -191,12 +191,16 @@ def in_quiet_hours(moment: datetime, quiet: tuple[time, time] | None) -> bool:
 
 
 def deadline_for(
-    now: datetime, max_delay: timedelta, finish_before: time | None
+    now: datetime,
+    max_delay: timedelta,
+    finish_before: time | None,
+    duration: timedelta = timedelta(0),
 ) -> datetime:
     """Laatste moment waarop de run klaar moet zijn.
 
     Zonder ``finish_before`` is dat ``now + max_delay``. Met een tijdstip is het
-    het laatste moment met die kloktijd binnen die periode, als dat er is.
+    het laatste moment met die kloktijd binnen die periode, als dat er is. Past
+    de run daar niet meer voor, dan geldt dezelfde kloktijd een dag later.
     """
     limit = now + max_delay
     if finish_before is None:
@@ -206,8 +210,11 @@ def deadline_for(
     )
     if candidate > limit:
         candidate -= timedelta(days=1)
-    if candidate <= now:
-        return limit
+    if candidate < now + duration:
+        # Bij een korter maximaal uitstel zou een dag later te ver weg zijn.
+        if max_delay < timedelta(days=1):
+            return limit
+        candidate += timedelta(days=1)
     return candidate
 
 

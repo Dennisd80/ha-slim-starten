@@ -67,6 +67,13 @@
       "entry_type": "Apparaat",
       "step": {
         "user": {
+          "title": "Welk apparaat?",
+          "description": "Kies een apparaat uit Home Assistant, zoals een Home Connect- of Miele-machine of een slimme stekker. De gegevens die Slim starten herkent worden dan ingevuld. Laat leeg om alles zelf in te vullen.",
+          "data": {
+            "device": "Apparaat"
+          }
+        },
+        "details": {
           "title": "Apparaat",
           "data": {
             "name": "Naam",
@@ -83,10 +90,13 @@
             "quiet_end": "Stille uren tot",
             "default_kwh": "Standaardverbruik",
             "default_minutes": "Standaardlooptijd",
-            "energy_entity": "Energieteller (kWh)"
+            "energy_entity": "Energieteller (kWh)",
+            "running_above_w": "Draait boven",
+            "off_delay_minutes": "Klaar na",
+            "disturb_entities": "Storende apparaten op deze fase"
           },
           "data_description": {
-            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
+            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status. Leeg als het apparaat aan het vermogen herkend wordt.",
             "running_states": "Komma-gescheiden, bijvoorbeeld run.",
             "armed_entity": "Leeg: dezelfde als de statussensor.",
             "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Leeg: er is geen klaarzetten; de start op de machine zelf wordt beoordeeld.",
@@ -95,7 +105,10 @@
             "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
             "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
             "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is.",
-            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor."
+            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor.",
+            "running_above_w": "Voor een slimme stekker: boven dit vermogen draait het apparaat. Laat de statussensor dan leeg.",
+            "off_delay_minutes": "Zo lang moet het vermogen onder de drempel blijven voor de run klaar is.",
+            "disturb_entities": "Alleen nodig zonder eigen meter: runs waarbij een van deze apparaten aanstond tellen niet mee in het profiel."
           }
         },
         "reconfigure": {
@@ -115,10 +128,13 @@
             "quiet_end": "Stille uren tot",
             "default_kwh": "Standaardverbruik",
             "default_minutes": "Standaardlooptijd",
-            "energy_entity": "Energieteller (kWh)"
+            "energy_entity": "Energieteller (kWh)",
+            "running_above_w": "Draait boven",
+            "off_delay_minutes": "Klaar na",
+            "disturb_entities": "Storende apparaten op deze fase"
           },
           "data_description": {
-            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status.",
+            "status_entity": "Bijvoorbeeld sensor.vaatwasser_status. Leeg als het apparaat aan het vermogen herkend wordt.",
             "running_states": "Komma-gescheiden, bijvoorbeeld run.",
             "armed_entity": "Leeg: dezelfde als de statussensor.",
             "armed_states": "Komma-gescheiden, bijvoorbeeld delayedstart. Leeg: er is geen klaarzetten; de start op de machine zelf wordt beoordeeld.",
@@ -127,12 +143,19 @@
             "finish_before": "Optioneel: uiterlijk klaar om deze tijd.",
             "quiet_start": "Optioneel: in deze uren mag het apparaat niet draaien.",
             "default_kwh": "Gebruikt zolang er nog geen profiel geleerd is.",
-            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor."
+            "energy_entity": "Optioneel: de kWh-teller van het apparaat zelf, bijvoorbeeld sensor.wasmachine_energieverbruik (Miele). Gaat voor op de vermogenssensor.",
+            "running_above_w": "Voor een slimme stekker: boven dit vermogen draait het apparaat. Laat de statussensor dan leeg.",
+            "off_delay_minutes": "Zo lang moet het vermogen onder de drempel blijven voor de run klaar is.",
+            "disturb_entities": "Alleen nodig zonder eigen meter: runs waarbij een van deze apparaten aanstond tellen niet mee in het profiel."
           }
         }
       },
       "abort": {
         "reconfigure_successful": "Apparaat bijgewerkt."
+      },
+      "error": {
+        "power_needed": "Vul een vermogenssensor in om draaien aan het vermogen te herkennen.",
+        "status_needed": "Vul een statussensor met de status tijdens draaien in, of een vermogenssensor met een drempel."
       }
     }
   },

@@ -16,11 +16,14 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
+from .autofill import suggest
 from .const import (
     CONF_ARMED_ENTITY,
     CONF_ARMED_STATES,
     CONF_DEFAULT_KWH,
     CONF_DEFAULT_MINUTES,
+    CONF_DEVICE,
+    CONF_DISTURB_ENTITIES,
     CONF_ENERGY_ENTITY,
     CONF_FINISH_BEFORE,
     CONF_FUSE_AMPS,
@@ -28,6 +31,7 @@ from .const import (
     CONF_MAX_DELAY_HOURS,
     CONF_NAME,
     CONF_NET_METERING_UNTIL,
+    CONF_OFF_DELAY_MINUTES,
     CONF_PHASE,
     CONF_PHASE_1,
     CONF_PHASE_2,
@@ -40,6 +44,7 @@ from .const import (
     CONF_QUIET_START,
     CONF_RESERVE_SOC,
     CONF_RTE,
+    CONF_RUNNING_ABOVE_W,
     CONF_RUNNING_STATES,
     CONF_STATUS_ENTITY,
     CONF_TIMELINE_ENTITY,
@@ -52,7 +57,6 @@ from .const import (
     DEFAULT_PRICE_ATTRIBUTE,
     DEFAULT_RESERVE_SOC,
     DEFAULT_RTE,
-    DEFAULT_RUNNING_STATES,
     DOMAIN,
     PHASES,
     SUBENTRY_APPLIANCE,
@@ -149,15 +153,18 @@ def _appliance_schema() -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_NAME): selector.TextSelector(),
-            vol.Required(CONF_STATUS_ENTITY): ANY_ENTITY,
-            vol.Required(
-                CONF_RUNNING_STATES, default=DEFAULT_RUNNING_STATES
-            ): selector.TextSelector(),
+            vol.Optional(CONF_STATUS_ENTITY): ANY_ENTITY,
+            vol.Optional(CONF_RUNNING_STATES): selector.TextSelector(),
             vol.Optional(CONF_ARMED_ENTITY): ANY_ENTITY,
             vol.Optional(CONF_ARMED_STATES): selector.TextSelector(),
             vol.Optional(CONF_PROGRAM_ENTITY): ANY_ENTITY,
             vol.Optional(CONF_ENERGY_ENTITY): SENSOR,
             vol.Optional(CONF_POWER_ENTITY): SENSOR,
+            vol.Optional(CONF_RUNNING_ABOVE_W): _number(1, 3000, 1, "W"),
+            vol.Optional(CONF_OFF_DELAY_MINUTES): _number(1, 60, 1, "min"),
+            vol.Optional(CONF_DISTURB_ENTITIES): selector.EntitySelector(
+                selector.EntitySelectorConfig(multiple=True)
+            ),
             vol.Required(CONF_PHASE, default="none"): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=PHASES,
@@ -181,30 +188,71 @@ def _appliance_schema() -> vol.Schema:
     )
 
 
+def _appliance_errors(data: dict[str, Any]) -> dict[str, str]:
+    """Draaien moet te herkennen zijn: aan een status of aan het vermogen."""
+    if data.get(CONF_RUNNING_ABOVE_W):
+        return {} if data.get(CONF_POWER_ENTITY) else {"base": "power_needed"}
+    if data.get(CONF_STATUS_ENTITY) and data.get(CONF_RUNNING_STATES):
+        return {}
+    return {"base": "status_needed"}
+
+
 class ApplianceSubentryFlow(ConfigSubentryFlow):
     """Een apparaat toevoegen of aanpassen."""
+
+    _suggested: dict[str, Any]
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
+        """Kies een bestaand apparaat; de volgende stap is dan al ingevuld."""
         if user_input is not None:
-            return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
-        return self.async_show_form(step_id="user", data_schema=_appliance_schema())
+            device = user_input.get(CONF_DEVICE)
+            self._suggested = suggest(self.hass, device) if device else {}
+            return await self.async_step_details()
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_DEVICE): selector.DeviceSelector()}
+            ),
+        )
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _appliance_errors(user_input)
+            if not errors:
+                return self.async_create_entry(
+                    title=user_input[CONF_NAME], data=user_input
+                )
+        return self.async_show_form(
+            step_id="details",
+            data_schema=self.add_suggested_values_to_schema(
+                _appliance_schema(), user_input or self._suggested
+            ),
+            errors=errors,
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_update_and_abort(
-                self._get_entry(),
-                subentry,
-                title=user_input[CONF_NAME],
-                data=user_input,
-            )
+            errors = _appliance_errors(user_input)
+            if not errors:
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=user_input[CONF_NAME],
+                    data=user_input,
+                )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                _appliance_schema(), dict(subentry.data)
+                _appliance_schema(), user_input or dict(subentry.data)
             ),
+            errors=errors,
         )

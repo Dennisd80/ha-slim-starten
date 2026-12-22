@@ -81,6 +81,11 @@ def build_profile(
     vlak standaardprofiel.
     """
     usable = [r for r in runs if plausible(r)]
+    # Runs waarbij een ander apparaat op de fase meedraaide tellen alleen mee
+    # zolang er nog te weinig schone runs zijn.
+    clean = [r for r in usable if not r.get("verstoord")]
+    if len(clean) >= MIN_RUNS_FOR_PROFILE:
+        usable = clean
     same = [r for r in usable if program and r.get("program") == program]
     chosen = same if len(same) >= MIN_RUNS_FOR_PROFILE else usable
     chosen = chosen[-MAX_RUNS_PER_PROGRAM:]

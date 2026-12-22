@@ -127,6 +127,34 @@ def test_deadline_with_finish_before():
     assert deadline_for(NOW, timedelta(hours=3), None) == NOW + timedelta(hours=3)
 
 
+def test_deadline_rolls_over_when_run_does_not_fit():
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=TZ)
+    run = timedelta(hours=4)
+    day = timedelta(hours=24)
+    assert deadline_for(now, day, time(15, 0), run) == datetime(
+        2026, 12, 20, 15, 0, tzinfo=TZ
+    )
+    assert deadline_for(now, day, time(17, 0), run) == datetime(
+        2026, 12, 19, 17, 0, tzinfo=TZ
+    )
+    # Kort uitstel gaat voor: niet stilletjes een dag langer.
+    short = timedelta(hours=5)
+    assert deadline_for(now, short, time(15, 0), run) == now + short
+
+
+def test_disturbed_runs_do_not_count():
+    runs = [
+        {"program": "eco", "quarters": [0.2]},
+        {"program": "eco", "quarters": [0.2]},
+        {"program": "eco", "quarters": [0.9], "verstoord": True},
+        {"program": "eco", "quarters": [0.9], "verstoord": True},
+        {"program": "eco", "quarters": [0.9], "verstoord": True},
+    ]
+    assert build_profile(runs, "eco", 1.0, 180).quarters == [0.2]
+    # Zonder genoeg schone runs is een verstoord profiel beter dan geen.
+    assert build_profile(runs[2:], "eco", 1.0, 180).quarters == [0.9]
+
+
 def test_profile_uses_median_of_program_runs():
     runs = [
         {"program": "eco", "quarters": [0.1, 0.5, 0.1]},

@@ -37,6 +37,10 @@ CONF_ARMED_STATES = "armed_states"
 CONF_PROGRAM_ENTITY = "program_entity"
 CONF_POWER_ENTITY = "power_entity"
 CONF_ENERGY_ENTITY = "energy_entity"
+CONF_RUNNING_ABOVE_W = "running_above_w"
+CONF_OFF_DELAY_MINUTES = "off_delay_minutes"
+CONF_DISTURB_ENTITIES = "disturb_entities"
+CONF_DEVICE = "device"
 CONF_PHASE = "phase"
 CONF_MAX_DELAY_HOURS = "max_delay_hours"
 CONF_FINISH_BEFORE = "finish_before"
@@ -45,8 +49,11 @@ CONF_QUIET_END = "quiet_end"
 CONF_DEFAULT_KWH = "default_kwh"
 CONF_DEFAULT_MINUTES = "default_minutes"
 
-DEFAULT_RUNNING_STATES = "run"
 DEFAULT_MAX_DELAY_HOURS = 24
+DEFAULT_RUNNING_ABOVE_W = 20
+DEFAULT_OFF_DELAY_MINUTES = 5
+# Zo lang moet het vermogen boven de drempel blijven voor er een run begint.
+START_HOLD_SECONDS = 90
 DEFAULT_KWH = 1.0
 DEFAULT_MINUTES = 180
 

@@ -77,22 +77,28 @@ Een positief verschil betekent dat de planner goedkoper was geweest dan de werke
 | Rendement accu | 0,82 (of de eigen meting) |
 | Saldering tot | 2027-01-01 |
 
-Daarna per apparaat **Apparaat toevoegen**:
+Daarna per apparaat **Apparaat toevoegen**. Kies eerst het apparaat uit Home Assistant (een Home Connect- of Miele-machine, of een slimme stekker); de velden die Slim starten herkent zijn dan al ingevuld. Controleer ze en vul fase en tijden aan.
 
-| Veld | Vaatwasser (Home Connect) | Wasmachine (Miele) |
-| --- | --- | --- |
-| Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine` |
-| Status tijdens draaien | `run, pause, actionrequired` | `in_use, pause, rinse_hold` |
-| Status klaargezet | `delayedstart` | leeg |
-| Programma | `select.vaatwasser_actieve_programma` | `sensor.wasmachine_programma` |
-| Energieteller | leeg | `sensor.wasmachine_energieverbruik` |
-| Vermogenssensor | leeg | leeg |
-| Fase | L1 | L1 |
-| Stille uren | — | 23:00–07:00 |
+| Veld | Vaatwasser (Home Connect) | Wasmachine (Miele) | Droger (slimme stekker) |
+| --- | --- | --- | --- |
+| Statussensor | `sensor.vaatwasser_status` | `sensor.wasmachine` | leeg |
+| Status tijdens draaien | `run, pause, actionrequired` | `in_use, pause, rinse_hold` | leeg |
+| Status klaargezet | `delayedstart` | leeg | leeg |
+| Programma | `select.vaatwasser_actieve_programma` | `sensor.wasmachine_programma` | leeg |
+| Energieteller | leeg | `sensor.wasmachine_energieverbruik` | leeg |
+| Vermogenssensor | leeg | vermogen van de stekker, als die er is | `sensor.droger_power` |
+| Draait boven | leeg | leeg | 20 W |
+| Klaar na | leeg | leeg | 5 min |
+| Storende apparaten | ongemeten apparaten op L1 | leeg | leeg |
+| Fase | L1 | L1 | zo nodig |
+| Stille uren | — | 23:00–07:00 | — |
 
 - **Zonder klaarzetten** (Status klaargezet leeg) beoordeelt de planner de start op de machine zelf: wat had hij gekozen als het apparaat op dat moment klaargezet was?
 - **Miele**: de status `programmed` komt ook voor zonder dat er een was in zit (de machine meldt zich meerdere keren per dag even aan), dus die is niet geschikt als klaargezet-moment. `not_connected` midden in een run wordt genegeerd.
 - **Zonverwachting**: vandaag komt de zon uit het plan van OmniBattery; voor morgen (dat het plan niet heeft) uit alle Forecast.Solar-vlakken, opgeteld.
+- **Slimme stekker**: een run begint als het vermogen anderhalve minuut boven de drempel blijft en eindigt als het de ingestelde tijd eronder blijft. Losse draaibewegingen na afloop tellen dus niet als run.
+- **Fase zonder eigen meter**: het vermogen van andere apparaten met een vermogenssensor op dezelfde fase gaat eraf. Draait er een storend apparaat mee, dan telt die run niet mee in het profiel.
+- **Klaar vóór**: past een run niet meer voor dat tijdstip, dan rekent de planner met hetzelfde tijdstip een dag later.
 - **Energieteller**: de kWh-teller van het apparaat zelf (Miele) gaat voor op een vermogenssensor of de fase.
 
 ## Verwijderen
