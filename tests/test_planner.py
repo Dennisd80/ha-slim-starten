@@ -89,7 +89,7 @@ def test_plan_starts_now_when_difference_is_tiny():
         NOW, [0.5], quarters(prices), CostParams(), NOW + timedelta(hours=5)
     )
     assert plan.best.start == NOW
-    assert plan.reason.startswith("nu starten")
+    assert plan.reason.startswith("wachten scheelt te weinig")
 
 
 def test_plan_respects_deadline_and_quiet_hours():
@@ -296,3 +296,27 @@ def test_summary_counts_other_moment_only_from_one_cent():
     assert result["beoordeeld"] == 2
     assert result["ander_moment"] == 1
     assert result["totaal_verschil"] == 0.053
+
+
+def test_small_saving_starts_now():
+    """Wachten voor een paar cent is de moeite niet (ontwerp: 5 cent of 10 %)."""
+    prices = [0.30] * 4 + [0.26] * 4 + [0.30] * 8
+    plan = plan_run(
+        NOW, [0.25] * 4, quarters(prices), CostParams(), NOW + timedelta(hours=3)
+    )
+    assert plan.best.start == NOW
+    assert "te weinig" in plan.reason
+
+
+def test_small_saving_never_starts_in_quiet_hours():
+    """Valt nu in de stille uren, dan wint nu starten nooit."""
+    prices = [0.30] * 4 + [0.26] * 4 + [0.30] * 8
+    plan = plan_run(
+        NOW,
+        [0.25] * 4,
+        quarters(prices),
+        CostParams(),
+        NOW + timedelta(hours=3),
+        quiet=(time(20, 0), time(21, 0)),
+    )
+    assert plan.best.start >= datetime(2026, 12, 18, 21, 0, tzinfo=TZ)

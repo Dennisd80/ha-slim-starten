@@ -18,6 +18,10 @@ SOURCE_SOLAR_BATTERY = "zon_accu"
 SOURCE_BATTERY = "accu"
 SOURCE_GRID = "net"
 
+# Uit het ontwerp: wachten is pas de moeite als het meer dan dit scheelt.
+MIN_SAVING_EUR = 0.05
+MIN_SAVING_FRACTION = 0.10
+
 
 @dataclass(frozen=True)
 class Quarter:
@@ -290,12 +294,15 @@ def plan_run(
     ranked = sorted(options, key=lambda option: (option.cost, option.start))
     best = ranked[0]
     reason = "goedkoopste tijdvak"
+    threshold = max(MIN_SAVING_EUR, MIN_SAVING_FRACTION * abs(best.cost))
     if (
         now_option is not None
         and best.start != now
-        and (now_option.cost - best.cost <= 0.01)
+        # Nooit "nu" kiezen als dat in de stille uren of voorbij de deadline valt.
+        and allowed(now)
+        and now_option.cost - best.cost <= threshold
     ):
         best = now_option
-        reason = "nu starten scheelt minder dan een cent"
+        reason = "wachten scheelt te weinig (hooguit 5 cent of 10 %)"
     picked = [best] + [o for o in ranked if o is not best][: max(keep - 1, 0)]
     return Plan(best, now_option, picked, deadline, reason)

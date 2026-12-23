@@ -53,6 +53,10 @@ DEFAULT_MAX_DELAY_HOURS = 24
 DEFAULT_RUNNING_ABOVE_W = 20
 DEFAULT_OFF_DELAY_MINUTES = 5
 # Zo lang moet het vermogen boven de drempel blijven voor er een run begint.
+RESUME_HOLD_SECONDS = 60
+"""Zo lang moet het vermogen na een stille periode weer boven de drempel zijn."""
+RESUME_BUSY_SHARE = 1 / 3
+"""Of zo vaak: aandeel metingen boven de drempel binnen de afsluittijd."""
 START_HOLD_SECONDS = 90
 DEFAULT_KWH = 1.0
 DEFAULT_MINUTES = 180

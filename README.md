@@ -59,7 +59,11 @@ cards:
 
 Een positief verschil betekent dat de planner goedkoper was geweest dan de werkelijke start. "Ander moment" telt alleen runs waar de planner minstens een kwartier anders én minstens een cent goedkoper had gekozen.
 
+De planner stelt pas voor te wachten als dat meer dan 5 cent of 10 % scheelt; anders kiest hij nu starten (als dat binnen de stille uren en de deadline kan).
+
 ## Installatie
+
+Nodig: Home Assistant 2026.8 of nieuwer.
 
 1. HACS → ⋮ → **Aangepaste repositories** → `https://github.com/Dennisd80/ha-slim-starten`, type **Integratie**.
 2. Installeer **Slim starten** en herstart Home Assistant.
@@ -96,7 +100,7 @@ Daarna per apparaat **Apparaat toevoegen**. Kies eerst het apparaat uit Home Ass
 - **Zonder klaarzetten** (Status klaargezet leeg) beoordeelt de planner de start op de machine zelf: wat had hij gekozen als het apparaat op dat moment klaargezet was?
 - **Miele**: de status `programmed` komt ook voor zonder dat er een was in zit (de machine meldt zich meerdere keren per dag even aan), dus die is niet geschikt als klaargezet-moment. `not_connected` midden in een run wordt genegeerd.
 - **Zonverwachting**: vandaag komt de zon uit het plan van OmniBattery; voor morgen (dat het plan niet heeft) uit alle Forecast.Solar-vlakken, opgeteld.
-- **Slimme stekker**: een run begint als het vermogen anderhalve minuut boven de drempel blijft en eindigt als het de ingestelde tijd eronder blijft. Losse draaibewegingen na afloop tellen dus niet als run.
+- **Slimme stekker**: een run begint als het vermogen anderhalve minuut boven de drempel blijft en eindigt als het de ingestelde tijd eronder blijft. Korte draaibewegingen na afloop (antikreuk) starten geen nieuwe run en houden de lopende run niet open: na een stille periode telt vermogen pas weer mee als het een minuut aanhoudt of minstens een derde van de afsluittijd voorkomt.
 - **Fase zonder eigen meter**: het vermogen van andere apparaten met een vermogenssensor op dezelfde fase gaat eraf. Draait er een storend apparaat mee, dan telt die run niet mee in het profiel.
 - **Klaar vóór**: past een run niet meer voor dat tijdstip, dan rekent de planner met hetzelfde tijdstip een dag later.
 - **Energieteller**: de kWh-teller van het apparaat zelf (Miele) gaat voor op een vermogenssensor of de fase.
@@ -107,6 +111,6 @@ Daarna per apparaat **Apparaat toevoegen**. Kies eerst het apparaat uit Home Ass
 
 ## Plannen
 
-- 0.2: grens per fase meenemen bij het kiezen van een start; meldingen met keuzes (alleen na een schakelaar).
+- 0.2: adviesmeldingen; grens per fase en uurlimiet voor netafname meenemen bij het kiezen van een start; droger na de wasmachine; opnieuw plannen als de prijzen voor morgen binnen zijn; besparing narekenen met wat er werkelijk gebeurde.
 - 0.3: echt starten via Home Connect en uitsluiting in OmniBattery per kwartier.
 - Later: geleerde deadlines, weekritme, vooruitblik op morgen.

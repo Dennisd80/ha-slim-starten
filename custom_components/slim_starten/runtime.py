@@ -71,6 +71,8 @@ from .const import (
     MIN_RUN_KWH,
     MIN_RUN_SECONDS,
     PHASE_NONE,
+    RESUME_BUSY_SHARE,
+    RESUME_HOLD_SECONDS,
     SAMPLE_SECONDS,
     SIGNAL_UPDATE,
     START_HOLD_SECONDS,
@@ -117,6 +119,8 @@ PHASE_KEYS = {"1": CONF_PHASE_1, "2": CONF_PHASE_2, "3": CONF_PHASE_3}
 # Statussen waarin een storend apparaat stroom gebruikt; getallen: boven nul.
 ACTIVE_STATES = {"on", "run", "running", "in_use", "heating", "cooling"}
 HOUSE_PROFILE_ENTITY = "sensor.omnibattery_expected_home_consumption_profile"
+# Een aparte klaargezet-sensor kan vlak voor de start al uit gaan.
+CANCEL_GRACE = timedelta(minutes=2)
 
 
 def split_states(value: str | None) -> set[str]:
@@ -130,6 +134,11 @@ def parse_time(value: Any) -> time | None:
         return time.fromisoformat(str(value))
     except ValueError:
         return None
+
+
+def _cancelled_before(decision: dict[str, Any], moment: datetime) -> bool:
+    cancelled = dt_util.parse_datetime(decision.get("geannuleerd") or "")
+    return cancelled is not None and cancelled < moment
 
 
 def power_kw(state_value: str | None, unit: str | None) -> float | None:
@@ -164,6 +173,9 @@ class ApplianceRuntime:
     pending: RunAccumulator | None = None
     seen_idle: bool = False
     below_since: float | None = None
+    above_since: float | None = None
+    window_samples: int = 0
+    window_busy: int = 0
 
     @property
     def name(self) -> str:
@@ -202,6 +214,7 @@ class SlimStartenRuntime:
         self._solar: dict[datetime, float] = {}
         self._outlook_at: float = 0.0
         self.battery_value: float | None = None
+        self.hub_device_id: str | None = None
 
     # ------------------------------------------------------------------ setup
 
@@ -420,8 +433,19 @@ class SlimStartenRuntime:
         if threshold is None or (value := self._appliance_kw(app)) is None:
             return
         if value > threshold:
-            app.below_since = None
             if app.state == STATE_RUNNING:
+                if app.below_since is None:
+                    return
+                # Na een stille periode betekent één stootje nog niet "draait
+                # weer": dat moet aanhouden, of vaak genoeg terugkomen.
+                app.window_samples += 1
+                app.window_busy += 1
+                if app.above_since is None:
+                    app.above_since = now_ts
+                if now_ts - app.above_since >= RESUME_HOLD_SECONDS:
+                    app.below_since = app.above_since = None
+                else:
+                    self._finish_if_quiet(app, now_ts)
                 return
             if not app.seen_idle:
                 # Draaide al voor we meekeken: niet volledig te meten.
@@ -438,15 +462,30 @@ class SlimStartenRuntime:
             return
         app.seen_idle = True
         app.pending = None
+        app.above_since = None
         if app.state != STATE_RUNNING:
             return
         if app.below_since is None:
             app.below_since = now_ts
+            app.window_samples = app.window_busy = 0
+        app.window_samples += 1
+        self._finish_if_quiet(app, now_ts)
+
+    def _finish_if_quiet(self, app: ApplianceRuntime, now_ts: float) -> None:
+        """Rond de run af als het lang genoeg (vrijwel) stil is.
+
+        Antikreuk draait zelden (ruim onder een derde van de tijd) en houdt de
+        run niet open; een trommel die met korte stoten wast wel.
+        """
+        assert app.below_since is not None
         delay = float(
             app.config.get(CONF_OFF_DELAY_MINUTES) or DEFAULT_OFF_DELAY_MINUTES
         )
-        if now_ts - app.below_since >= delay * 60:
-            app.below_since = None
+        if now_ts - app.below_since < delay * 60:
+            return
+        busy = app.window_busy >= app.window_samples * RESUME_BUSY_SHARE
+        app.below_since = app.above_since = None
+        if not busy:
             self._finish_run(app)
 
     def _energy_kwh(self, app: ApplianceRuntime) -> float | None:
@@ -522,7 +561,11 @@ class SlimStartenRuntime:
         if armed and armed.state in split_states(app.config.get(CONF_ARMED_STATES)):
             decisions = self._app_data(app)["decisions"]
             last = decisions[-1] if decisions else None
-            if last and last.get("werkelijke_start") is None:
+            if (
+                last
+                and last.get("werkelijke_start") is None
+                and not last.get("geannuleerd")
+            ):
                 # Na een herstart: dezelfde klaarzetting, geen nieuwe beslissing.
                 app.state = STATE_ARMED
                 app.decision = last
@@ -553,9 +596,17 @@ class SlimStartenRuntime:
                 if new_state.state in armed_states and app.state != STATE_ARMED:
                     self._arm(app)
                 elif new_state.state not in armed_states and app.state == STATE_ARMED:
-                    app.state = STATE_IDLE
-                    app.armed_at = None
+                    self._cancel_arming(app)
         self._notify()
+
+    def _cancel_arming(self, app: ApplianceRuntime) -> None:
+        """Niet meer klaargezet en niet gestart: deze beslissing vervalt."""
+        app.state = STATE_IDLE
+        app.armed_at = None
+        app.program = None
+        if app.decision and app.decision.get("werkelijke_start") is None:
+            app.decision["geannuleerd"] = dt_util.now().isoformat()
+            self._save()
 
     def _current_program(self, app: ApplianceRuntime) -> str | None:
         entity = app.config.get(CONF_PROGRAM_ENTITY)
@@ -672,12 +723,18 @@ class SlimStartenRuntime:
             "energy_kwh": self._energy_kwh(app),
             "source": SOURCE_MEASURED if measured else SOURCE_PHASE,
         }
-        if app.decision is None or app.decision.get("werkelijke_start") is not None:
+        if (
+            app.decision is None
+            or app.decision.get("werkelijke_start") is not None
+            or _cancelled_before(app.decision, now - CANCEL_GRACE)
+        ):
             # Geen klaarzetting gezien (bijvoorbeeld direct gestart op de
             # machine): beoordeel de start alsof hij nu klaargezet werd.
             self._make_decision(app, now, "gestart")
         app.state = STATE_RUNNING
         if app.decision is not None and app.decision.get("werkelijke_start") is None:
+            # Klaargezet-vlag viel net voor de start weg: toch geen annulering.
+            app.decision.pop("geannuleerd", None)
             self._refresh_profile(app)
             assert app.profile is not None
             quarters = self.refresh_quarters(force=True)

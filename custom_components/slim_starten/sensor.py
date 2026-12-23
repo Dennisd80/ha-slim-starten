@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -28,6 +29,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime = entry.runtime_data
+    # Het hoofdapparaat moet bestaan voordat de apparaten ernaar verwijzen.
+    hub = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="Slim starten",
+        manufacturer="Dennisd80",
+        model="Planner (simulatie)",
+    )
+    runtime.hub_device_id = hub.id
     async_add_entities([EffectivePriceSensor(runtime)])
     for subentry_id, app in runtime.appliances.items():
         async_add_entities(
@@ -139,15 +149,17 @@ class _ApplianceBase(_Base):
             name=f"{app.name} slim starten",
             manufacturer="Slim starten",
             model="Apparaat (simulatie)",
-            via_device=(DOMAIN, runtime.entry.entry_id),
+            via_device_id=runtime.hub_device_id,
         )
 
     @property
     def decision(self) -> dict[str, Any] | None:
-        if self.app.decision is not None:
-            return self.app.decision
+        """De lopende beslissing, anders de laatste die niet geannuleerd is."""
+        current = self.app.decision
+        if current is not None and not current.get("geannuleerd"):
+            return current
         decisions = self.runtime._app_data(self.app)["decisions"]
-        return decisions[-1] if decisions else None
+        return next((d for d in reversed(decisions) if not d.get("geannuleerd")), None)
 
 
 class ApplianceStatusSensor(_ApplianceBase):
