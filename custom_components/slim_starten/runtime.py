@@ -169,6 +169,8 @@ class ApplianceRuntime:
     profile: Profile | None = None
     backfill_status: str = "wacht"
     outlook: Plan | None = None
+    # Statusentiteiten waarvan al een echte waarde gelezen is.
+    seen_entities: set[str] = field(default_factory=set)
     # Alleen bij herkennen op vermogen.
     pending: RunAccumulator | None = None
     seen_idle: bool = False
@@ -180,6 +182,13 @@ class ApplianceRuntime:
     @property
     def name(self) -> str:
         return self.config.get(CONF_NAME, "Apparaat")
+
+    @property
+    def watched_entities(self) -> list[str]:
+        """Status- en klaargezet-entiteit, zonder dubbele."""
+        status = self.config.get(CONF_STATUS_ENTITY)
+        armed = self.config.get(CONF_ARMED_ENTITY)
+        return list(dict.fromkeys(e for e in (status, armed) if e))
 
     @property
     def phase(self) -> str:
@@ -229,21 +238,6 @@ class SlimStartenRuntime:
             if subentry.subentry_type == SUBENTRY_APPLIANCE:
                 self._add_appliance(subentry)
 
-        tracked = {
-            entity
-            for app in self.appliances.values()
-            for entity in (
-                app.config.get(CONF_STATUS_ENTITY),
-                app.config.get(CONF_ARMED_ENTITY),
-            )
-            if entity
-        }
-        if tracked:
-            self._unsubs.append(
-                async_track_state_change_event(
-                    self.hass, sorted(tracked), self._handle_state_event
-                )
-            )
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_tick, timedelta(seconds=SAMPLE_SECONDS)
@@ -266,6 +260,18 @@ class SlimStartenRuntime:
                 )
             else:
                 app.backfill_status = "klaar"
+        # Pas na de beginstand luisteren, zonder await ertussen.
+        tracked = {
+            entity
+            for app in self.appliances.values()
+            for entity in app.watched_entities
+        }
+        if tracked:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, sorted(tracked), self._handle_state_event
+                )
+            )
         self._refresh_outlook()
 
     async def async_unload(self) -> None:
@@ -546,33 +552,54 @@ class SlimStartenRuntime:
     # ------------------------------------------------------------- states
 
     def _sync_initial_state(self, app: ApplianceRuntime) -> None:
-        if app.running_above_kw is not None:
+        for entity_id in app.watched_entities:
+            self._sync_entity(app, entity_id)
+
+    def _sync_entity(self, app: ApplianceRuntime, entity_id: str) -> None:
+        """Neem de stand over van een entiteit die voor het eerst leesbaar is.
+
+        Na een herstart laden andere integraties soms later dan deze. Wat een
+        sensor dan als eerste meldt is geen wisseling maar de stand van zaken.
+        """
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in IGNORED_STATES:
             return
-        status = self.hass.states.get(app.config.get(CONF_STATUS_ENTITY, ""))
-        if status and status.state in split_states(app.config.get(CONF_RUNNING_STATES)):
-            # Na een herstart: de lopende run is niet volledig te meten.
+        app.seen_entities.add(entity_id)
+        status_entity = app.config.get(CONF_STATUS_ENTITY)
+        armed_entity = app.config.get(CONF_ARMED_ENTITY) or status_entity
+        if (
+            entity_id == status_entity
+            and app.running_above_kw is None
+            and state.state in split_states(app.config.get(CONF_RUNNING_STATES))
+        ):
+            # De lopende run is niet volledig te meten.
             app.state = STATE_RUNNING
             app.active_meta = {"partial": True}
             return
-        armed_entity = app.config.get(CONF_ARMED_ENTITY) or app.config.get(
-            CONF_STATUS_ENTITY
-        )
-        armed = self.hass.states.get(armed_entity or "")
-        if armed and armed.state in split_states(app.config.get(CONF_ARMED_STATES)):
-            decisions = self._app_data(app)["decisions"]
-            last = decisions[-1] if decisions else None
-            if (
-                last
-                and last.get("werkelijke_start") is None
-                and not last.get("geannuleerd")
-            ):
-                # Na een herstart: dezelfde klaarzetting, geen nieuwe beslissing.
+        if (
+            entity_id == armed_entity
+            and app.state == STATE_IDLE
+            and state.state in split_states(app.config.get(CONF_ARMED_STATES))
+        ):
+            self._resume_or_arm(app)
+
+    def _resume_or_arm(self, app: ApplianceRuntime) -> None:
+        """Na een herstart: dezelfde klaarzetting, geen nieuwe beslissing."""
+        decisions = self._app_data(app)["decisions"]
+        last = decisions[-1] if decisions else None
+        if (
+            last
+            and last.get("werkelijke_start") is None
+            and not last.get("geannuleerd")
+        ):
+            deadline = dt_util.parse_datetime(last.get("deadline") or "")
+            if deadline is None or dt_util.now() <= deadline:
                 app.state = STATE_ARMED
                 app.decision = last
                 app.program = last.get("programma")
                 app.armed_at = dt_util.parse_datetime(last.get("klaargezet") or "")
                 return
-            self._arm(app)
+        self._arm(app)
 
     @callback
     def _handle_state_event(self, event: Event[EventStateChangedData]) -> None:
@@ -581,6 +608,9 @@ class SlimStartenRuntime:
         if new_state is None or new_state.state in IGNORED_STATES:
             return
         for app in self.appliances.values():
+            if entity_id in app.watched_entities and entity_id not in app.seen_entities:
+                self._sync_entity(app, entity_id)
+                continue
             running_states = split_states(app.config.get(CONF_RUNNING_STATES))
             armed_states = split_states(app.config.get(CONF_ARMED_STATES))
             status_entity = app.config.get(CONF_STATUS_ENTITY)
@@ -766,11 +796,15 @@ class SlimStartenRuntime:
         app.armed_at = None
         program = meta.get("program") or app.program
         app.program = None
-        app.decision = None
+        decision, app.decision = app.decision, None
         if accumulator is None or meta.get("partial"):
             return
-        duration = time_module.time() - accumulator.start_ts
-        if duration < MIN_RUN_SECONDS or accumulator.kwh < MIN_RUN_KWH:
+        too_short = time_module.time() - accumulator.start_ts < MIN_RUN_SECONDS
+        too_little = accumulator.kwh < MIN_RUN_KWH
+        # Zonder eigen meter zegt weinig verbruik niets over de run zelf.
+        if too_short or (too_little and app.running_above_kw is not None):
+            self._discard_decision(app, decision)
+        if too_short or too_little:
             return
         self._store_run(
             app,
@@ -783,6 +817,20 @@ class SlimStartenRuntime:
                 **({"verstoord": True} if meta.get("disturbed") else {}),
             },
         )
+
+    def _discard_decision(
+        self, app: ApplianceRuntime, decision: dict[str, Any] | None
+    ) -> None:
+        """Geen echte run: de beoordeling en het verschil weer weghalen."""
+        stored = self._app_data(app)
+        if decision is None or decision not in stored["decisions"]:
+            return
+        stored["decisions"].remove(decision)
+        if decision.get("verschil") is not None:
+            stored["total_saving"] = round(
+                stored.get("total_saving", 0.0) - decision["verschil"], 3
+            )
+        self._save()
 
     def _store_run(self, app: ApplianceRuntime, run: dict[str, Any]) -> None:
         if not plausible(run):

@@ -98,6 +98,8 @@ Daarna per apparaat **Apparaat toevoegen**. Kies eerst het apparaat uit Home Ass
 | Stille uren | — | 23:00–07:00 | — |
 
 - **Zonder klaarzetten** (Status klaargezet leeg) beoordeelt de planner de start op de machine zelf: wat had hij gekozen als het apparaat op dat moment klaargezet was?
+- **Alleen echte runs**: een run korter dan 10 minuten (of, bij een slimme stekker, met vrijwel geen verbruik) wordt niet beoordeeld en telt niet mee in de besparing.
+- **Herstart**: een openstaande klaarzetting blijft staan, ook als de statussensor pas later beschikbaar is. Wat al draaide toen de sensor verscheen, telt niet mee.
 - **Miele**: de status `programmed` komt ook voor zonder dat er een was in zit (de machine meldt zich meerdere keren per dag even aan), dus die is niet geschikt als klaargezet-moment. `not_connected` midden in een run wordt genegeerd.
 - **Zonverwachting**: vandaag komt de zon uit het plan van OmniBattery; voor morgen (dat het plan niet heeft) uit alle Forecast.Solar-vlakken, opgeteld.
 - **Slimme stekker**: een run begint als het vermogen anderhalve minuut boven de drempel blijft en eindigt als het de ingestelde tijd eronder blijft. Korte draaibewegingen na afloop (antikreuk) starten geen nieuwe run en houden de lopende run niet open: na een stille periode telt vermogen pas weer mee als het een minuut aanhoudt of minstens een derde van de afsluittijd voorkomt.
